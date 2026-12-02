@@ -46,8 +46,19 @@ st.markdown("""<style>
 div[data-testid="stMetricValue"]{font-size:1.6rem}
 .ampel{border-radius:14px;padding:18px 22px;margin-bottom:8px}
 .ampel h3{margin:0 0 4px 0}
-.zusammenfassung{background:#F4F5F2;border-radius:10px;padding:10px 14px;font-size:0.9rem;margin:4px 0 8px 0}
+.zusammenfassung{background:#E6F1EE;border-radius:10px;padding:10px 14px;font-size:0.9rem;margin:4px 0 8px 0}
 .zusammenfassung div{display:flex;justify-content:space-between;gap:12px}
+.kopf{display:flex;align-items:center;gap:18px;margin-bottom:6px;padding:14px 18px;border-radius:16px;
+ background:#E6F1EE;border:1px solid #CFE3DE}
+[data-testid="stSidebar"]{background:#EEF5F3}
+[data-testid="stSidebar"] [data-testid="stExpander"] details{background:#FFFFFF;border-color:#D5E6E1}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary p{font-weight:600;color:#0B5E5A}
+[data-testid="stMetric"]{background:#F3F8F7;border:1px solid #DCEBE7;border-radius:12px;padding:12px 16px}
+[data-testid="stMetricLabel"] p{color:#3E5C58}
+.stTabs [data-baseweb="tab"] p{font-weight:600}
+.stButton button,.stDownloadButton button,[data-testid="stPopover"] button{border-color:#9CC7BF;color:#0B5E5A}
+.stButton button:hover,.stDownloadButton button:hover{background:#E6F1EE;border-color:#0B5E5A}
+h1{color:#123B37}
 </style>""", unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
@@ -143,13 +154,13 @@ def foto_html() -> str:
         return ""
     b64 = base64.b64encode(pfad.read_bytes()).decode()
     return (f"<img src='data:image/jpeg;base64,{b64}' alt='Christian Moser' "
-            "style='width:124px;height:124px;border-radius:50%;object-fit:cover;border:3px solid #E3EFEE'>")
+            "style='width:124px;height:124px;border-radius:50%;object-fit:cover;border:3px solid #FFFFFF;box-shadow:0 1px 4px rgba(11,94,90,0.25)'>")
 
 
 kopf_l, kopf_r = st.columns([3, 2])
 with kopf_l:
     st.markdown(
-        "<div style='display:flex;align-items:center;gap:18px;margin-bottom:4px'>" + foto_html() +
+        "<div class='kopf'>" + foto_html() +
         "<div><div style='font-size:0.85rem;letter-spacing:0.06em;color:#5B636B'>IHRE IMMOBILIENBEWERTUNG</div>"
         "<div style='font-size:1.5rem;font-weight:700;color:#0B5E5A'>Christian Moser</div></div></div>", unsafe_allow_html=True)
     st.title("Lohnt sich diese Wohnung als Kapitalanlage?")
