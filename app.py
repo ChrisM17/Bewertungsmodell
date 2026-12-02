@@ -18,7 +18,7 @@ from rechenkern import (RENOVIERUNG_RICHTWERTE, NIVEAU, Eingaben, ampel, berechn
                         marktpreis_check, renovierungskosten, sensitivitaet,
                         verkaufsjahre, zahlungsreihe_eigenkapital)
 
-st.set_page_config(page_title="Bewertungsmodell Wohnimmobilien", page_icon="🏠", layout="wide")
+st.set_page_config(page_title="Immobilienbewertung – Christian Moser", page_icon="🏠", layout="wide")
 
 # ---------------------------------------------------------------------------
 # Formatierung
@@ -135,9 +135,24 @@ def zusammenfassung(titel, zeilen):
 if S.get("meldung"):
     st.toast(S.pop("meldung"), icon="✅")
 
+def foto_html() -> str:
+    import base64
+    from pathlib import Path
+    pfad = Path(__file__).parent / "assets" / "christian_moser.jpg"
+    if not pfad.exists():
+        return ""
+    b64 = base64.b64encode(pfad.read_bytes()).decode()
+    return (f"<img src='data:image/jpeg;base64,{b64}' alt='Christian Moser' "
+            "style='width:88px;height:88px;border-radius:50%;object-fit:cover;border:3px solid #E3EFEE'>")
+
+
 kopf_l, kopf_r = st.columns([3, 2])
 with kopf_l:
-    st.caption("BEWERTUNGSMODELL WOHNIMMOBILIEN")
+    st.markdown(
+        "<div style='display:flex;align-items:center;gap:18px;margin-bottom:4px'>" + foto_html() +
+        "<div><div style='font-size:0.8rem;letter-spacing:0.06em;color:#5B636B'>IMMOBILIENBEWERTUNG</div>"
+        "<div style='font-size:1.05rem;font-weight:600;color:#0B5E5A'>Ihre Immobilienbewertung mit dem Tool "
+        "von Christian Moser</div></div></div>", unsafe_allow_html=True)
     st.title("Lohnt sich diese Wohnung als Kapitalanlage?")
 with kopf_r:
     st.write("")
