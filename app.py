@@ -132,6 +132,9 @@ def zusammenfassung(titel, zeilen):
 # Kopf
 # ---------------------------------------------------------------------------
 
+if S.get("meldung"):
+    st.toast(S.pop("meldung"), icon="✅")
+
 kopf_l, kopf_r = st.columns([3, 2])
 with kopf_l:
     st.caption("BEWERTUNGSMODELL WOHNIMMOBILIEN")
@@ -141,8 +144,11 @@ with kopf_r:
     c1, c2 = st.columns(2)
     c1.toggle("Expertenmodus", key="experte",
               help="Zeigt zusätzliche Annahmen. Im Basismodus gelten begründete Standardwerte.")
-    if c2.button("Beispielobjekt laden", width="stretch"):
+    if c2.button("Beispielobjekt laden", width="stretch",
+                 help="Setzt alle Eingaben auf das Beispielobjekt aus Kapitel 3 zurück "
+                      "(300.000 €, 75 m², 12.000 € Miete, 450 € Hausgeld)."):
         lade_werte(standardwerte())
+        S.meldung = "Beispielobjekt geladen: alle Eingaben auf die Werte aus Kapitel 3 zurückgesetzt."
         st.rerun()
     c3, c4 = st.columns(2)
     c3.download_button("Eingaben speichern", json.dumps(S.v, ensure_ascii=False, indent=2),
@@ -151,6 +157,7 @@ with kopf_r:
         datei = st.file_uploader("Gespeicherte Datei (.json)", type="json")
         if datei is not None and st.button("Übernehmen"):
             lade_werte(json.load(datei))
+            S.meldung = "Gespeicherte Eingaben geladen."
             st.rerun()
 
 # ---------------------------------------------------------------------------
