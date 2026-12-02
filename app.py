@@ -42,7 +42,7 @@ AMPEL_FARBE = {"grün": "#23733F", "gelb": "#9A6200", "rot": "#B42318"}
 AMPEL_HG = {"grün": "#E7F2EA", "gelb": "#FBF3E2", "rot": "#FBEAE8"}
 
 st.markdown("""<style>
-.block-container{padding-top:1.5rem}
+.block-container{padding-top:4.5rem}
 div[data-testid="stMetricValue"]{font-size:1.6rem}
 .ampel{border-radius:14px;padding:18px 22px;margin-bottom:8px}
 .ampel h3{margin:0 0 4px 0}
