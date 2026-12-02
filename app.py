@@ -1,0 +1,571 @@
+"""Oberfläche des Bewertungsmodells (Streamlit).
+
+Start: streamlit run app.py
+"""
+from __future__ import annotations
+
+import io
+import json
+from dataclasses import asdict, fields, replace
+
+import altair as alt
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+from rechenkern import (RENOVIERUNG_RICHTWERTE, NIVEAU, Eingaben, ampel, berechne,
+                        bewirtschaftungskosten, irr, kapitalwert, kritischer_wert,
+                        marktpreis_check, renovierungskosten, sensitivitaet,
+                        zahlungsreihe_eigenkapital)
+
+st.set_page_config(page_title="Bewertungsmodell Wohnimmobilien", page_icon="🏠", layout="wide")
+
+# ---------------------------------------------------------------------------
+# Formatierung
+# ---------------------------------------------------------------------------
+
+def eur(x: float) -> str:
+    return f"{x:,.0f} €".replace(",", ".")
+
+
+def pct(x, d: int = 1) -> str:
+    if x is None:
+        return "n. a."
+    return f"{x * 100:.{d}f} %".replace(".", ",")
+
+
+def sgn(x: float) -> str:
+    return ("+" if x >= 0 else "−") + eur(abs(x))
+
+
+AMPEL_FARBE = {"grün": "#23733F", "gelb": "#9A6200", "rot": "#B42318"}
+AMPEL_HG = {"grün": "#E7F2EA", "gelb": "#FBF3E2", "rot": "#FBEAE8"}
+
+st.markdown("""<style>
+.block-container{padding-top:1.5rem}
+div[data-testid="stMetricValue"]{font-size:1.6rem}
+.ampel{border-radius:14px;padding:18px 22px;margin-bottom:8px}
+.ampel h3{margin:0 0 4px 0}
+.zusammenfassung{background:#F4F5F2;border-radius:10px;padding:10px 14px;font-size:0.9rem;margin:4px 0 8px 0}
+.zusammenfassung div{display:flex;justify-content:space-between;gap:12px}
+</style>""", unsafe_allow_html=True)
+
+# ---------------------------------------------------------------------------
+# Zustand
+# ---------------------------------------------------------------------------
+
+def standardwerte() -> dict:
+    v = asdict(Eingaben())
+    v["renovierung"] = list(v["renovierung"])
+    return v
+
+
+S = st.session_state
+if "v" not in S:
+    S.v = standardwerte()
+    S.objekte = []
+    S.angebote = pd.DataFrame(
+        {"Preis": pd.Series(dtype=float), "Wohnfläche": pd.Series(dtype=float),
+         "Baujahr": pd.Series(dtype=float), "Zimmer": pd.Series(dtype=float),
+         "Zustand": pd.Series(dtype=float), "Energie": pd.Series(dtype=float)})
+
+
+def widgets_zuruecksetzen():
+    for k in list(S.keys()):
+        if str(k).startswith("w_"):
+            del S[k]
+
+
+def lade_werte(werte: dict):
+    v = standardwerte()
+    for k, val in werte.items():
+        if k in v:
+            v[k] = val
+    S.v = v
+    widgets_zuruecksetzen()
+
+
+def eingaben() -> Eingaben:
+    v = dict(S.v)
+    v["renovierung"] = tuple(v["renovierung"])
+    return Eingaben(**v)
+
+
+# ---------------------------------------------------------------------------
+# Eingabe-Bausteine
+# ---------------------------------------------------------------------------
+
+def zahl(label, name, *, step=1.0, prozent=False, hilfe="", experte=False, fmt="%.2f", minimum=None):
+    if experte and not S.get("experte", False):
+        return
+    wert = S.v[name]
+    if wert is None:
+        wert = S.v["sollzins"]
+    anzeige = wert * 100 if prozent else wert
+    neu = st.number_input(label, value=float(anzeige), step=float(step), format=fmt, help=hilfe,
+                          key="w_" + name, min_value=minimum)
+    S.v[name] = neu / 100 if prozent else neu
+
+
+def ganzzahl(label, name, *, hilfe="", experte=False, minimum=0, maximum=None):
+    if experte and not S.get("experte", False):
+        return
+    S.v[name] = int(st.number_input(label, value=int(S.v[name]), step=1, help=hilfe, key="w_" + name,
+                                    min_value=minimum, max_value=maximum))
+
+
+def auswahl(label, name, optionen: dict, *, hilfe="", experte=False):
+    if experte and not S.get("experte", False):
+        return
+    keys = list(optionen)
+    S.v[name] = st.selectbox(label, keys, index=keys.index(S.v[name]), format_func=optionen.get,
+                             help=hilfe, key="w_" + name)
+
+
+def zusammenfassung(titel, zeilen):
+    html = f"<div class='zusammenfassung'><b>{titel}</b>"
+    html += "".join(f"<div><span>{a}</span><b>{b}</b></div>" for a, b in zeilen)
+    st.markdown(html + "</div>", unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------------------
+# Kopf
+# ---------------------------------------------------------------------------
+
+kopf_l, kopf_r = st.columns([3, 2])
+with kopf_l:
+    st.caption("BEWERTUNGSMODELL WOHNIMMOBILIEN")
+    st.title("Lohnt sich diese Wohnung als Kapitalanlage?")
+with kopf_r:
+    st.write("")
+    c1, c2 = st.columns(2)
+    c1.toggle("Expertenmodus", key="experte",
+              help="Zeigt zusätzliche Annahmen. Im Basismodus gelten begründete Standardwerte.")
+    if c2.button("Beispielobjekt laden", width="stretch"):
+        lade_werte(standardwerte())
+        st.rerun()
+    c3, c4 = st.columns(2)
+    c3.download_button("Eingaben speichern", json.dumps(S.v, ensure_ascii=False, indent=2),
+                       file_name="objekt.json", mime="application/json", width="stretch")
+    with c4.popover("Eingaben laden", width="stretch"):
+        datei = st.file_uploader("Gespeicherte Datei (.json)", type="json")
+        if datei is not None and st.button("Übernehmen"):
+            lade_werte(json.load(datei))
+            st.rerun()
+
+# ---------------------------------------------------------------------------
+# Seitenleiste: Eingabe in fünf Schritten
+# ---------------------------------------------------------------------------
+
+with st.sidebar:
+    st.header("Eingaben")
+    st.caption("Fünf Schritte. Das ⓘ an jedem Feld erklärt die Größe und nennt die Quelle.")
+
+    with st.expander("1 · Objekt", expanded=True):
+        zahl("Kaufpreis (€)", "kaufpreis", step=1000, fmt="%.0f", minimum=0.0,
+             hilfe="Vereinbarter Kaufpreis laut Exposé bzw. Angebot.")
+        zahl("Wohnfläche (m²)", "wohnflaeche", step=1, fmt="%.0f", minimum=1.0,
+             hilfe="Wohnfläche nach WoFlV. Wird für Instandhaltung, Renovierung und Marktpreis-Check gebraucht.")
+        zahl("Kaltmiete pro Jahr (€)", "jahreskaltmiete", step=100, fmt="%.0f", minimum=0.0,
+             hilfe="Nettokaltmiete pro Jahr (Monatsmiete × 12), ohne Nebenkosten.")
+        ganzzahl("Baujahr", "baujahr", minimum=1800, maximum=2030,
+                 hilfe="Bestimmt den AfA-Satz: vor 1925 2,5 %, 1925–2022 2 %, ab 2023 3 % (§ 7 Abs. 4 EStG).")
+        zahl("Grunderwerbsteuer (%)", "grunderwerbsteuer", step=0.5, prozent=True, fmt="%.2f",
+             hilfe="Je nach Bundesland 3,5–6,5 % (Baden-Württemberg 5,0 %).")
+        zahl("Maklerprovision (%)", "makler", step=0.01, prozent=True,
+             hilfe="Käuferanteil 0–3,57 % inkl. USt.")
+        zahl("Notar und Grundbuch (%)", "notar", step=0.1, prozent=True, experte=True,
+             hilfe="Üblich 1,5–2,5 % des Kaufpreises.")
+        st.markdown("**Hausgeld**")
+        zahl("Hausgeld pro Monat laut Inserat (€)", "hausgeld_monat", step=10, fmt="%.0f", minimum=0.0,
+             hilfe="Mehr brauchen Sie nicht einzugeben. Das Modell setzt den höheren Wert aus dem nicht "
+                   "umlagefähigen Teil des Hausgelds und den Modellwerten der ImmoWertV an, damit nichts "
+                   "doppelt zählt.")
+        zahl("davon nicht umlagefähig (%)", "anteil_nicht_umlagefaehig", step=5, prozent=True, fmt="%.0f",
+             experte=True, hilfe="Vor allem WEG-Verwaltung und Erhaltungsrücklage (BetrKV § 1 Abs. 2). "
+                                 "Standardannahme 40 %; genau steht es in der Hausgeldabrechnung.")
+        zahl("Modellwert Verwaltung (€ p. a.)", "verwaltung_immowertv", step=1, fmt="%.0f", experte=True,
+             hilfe="ImmoWertV, Anlage 3 (2025: 429 € je Eigentumswohnung).")
+        zahl("Modellwert Instandhaltung (€/m² p. a.)", "instandhaltung_immowertv_qm", step=0.5, experte=True,
+             hilfe="ImmoWertV, Anlage 3 (2025: 14,0 €/m²). Deckt Gemeinschafts- und Sondereigentum.")
+        zahl("CO₂-Kostenanteil Vermieter (€ p. a.)", "co2_kosten_jahr", step=10, fmt="%.0f", experte=True,
+             hilfe="Anteil des Vermieters an den CO₂-Kosten nach CO2KostAufG (Abschnitt 4.6).")
+        e_tmp = eingaben()
+        r_tmp = berechne(e_tmp)
+        bk = bewirtschaftungskosten(e_tmp, 1, e_tmp.jahreskaltmiete + 12 * e_tmp.mehrmiete_monat)
+        nk = e_tmp.grunderwerbsteuer + e_tmp.notar + e_tmp.makler
+        zusammenfassung("Umgerechnet", [
+            ("Kaufnebenkosten", f"{eur(e_tmp.kaufpreis * nk)} ({pct(nk)})"),
+            ("(1) Hausgeld nicht umlagefähig", eur(bk["hausgeld_nu"]) + "/Jahr"),
+            ("(2) Untergrenze ImmoWertV", eur(bk["untergrenze"]) + "/Jahr"),
+            ("Angesetzt (höherer Wert)", eur(bk["eigentuemer"]) + "/Jahr"),
+            ("Laufende Kosten Jahr 1", eur(bk["gesamt"]) + (
+                f" = {pct(bk['gesamt'] / e_tmp.jahreskaltmiete)} der Miete" if e_tmp.jahreskaltmiete else "")),
+        ])
+
+    with st.expander("2 · Zustand und Renovierung"):
+        auswahl("Ausstattungsniveau", "renovierung_niveau",
+                {"einfach": "Einfach (unterer Richtwert)", "mittel": "Mittel", "gehoben": "Gehoben (oberer Richtwert)"},
+                hilfe="Richtwerte zur Orientierung, solange keine Angebote vorliegen. Im pessimistischen "
+                      "Szenario rechnet das Modell immer mit dem oberen Richtwert.")
+        st.caption("Was muss laut Exposé und Fotos gemacht werden?")
+        idx = NIVEAU[S.v["renovierung_niveau"]]
+        gewaehlt = []
+        for key, r in RENOVIERUNG_RICHTWERTE.items():
+            m = S.v["wohnflaeche"] if r["qm"] else 1
+            lo, mid, hi = (c * m for c in r["kosten"])
+            text = f"{r['label']} – ca. {eur(r['kosten'][idx] * m)}"
+            if st.checkbox(text, value=key in S.v["renovierung"], key="w_reno_" + key,
+                           help=f"Spanne {eur(lo)} bis {eur(hi)}"
+                                + (f" ({r['kosten'][0]}–{r['kosten'][2]} €/m²)" if r["qm"] else "")
+                                + (". Küche: eigene AfA über 10 Jahre (BFH, IX R 14/15)." if r.get("kueche") else ".")):
+                gewaehlt.append(key)
+        S.v["renovierung"] = gewaehlt
+        zahl("Sonstiges oder Angebotssumme (€)", "renovierung_sonstiges", step=500, fmt="%.0f", minimum=0.0,
+             hilfe="Für alles, was nicht in der Liste steht, oder die Summe eines Handwerkerangebots.")
+        zahl("Erwartete Sonderumlage (€)", "sonderumlage", step=500, fmt="%.0f", minimum=0.0,
+             hilfe="Maßnahmen am Gemeinschaftseigentum (Fenster, Dach, Heizung), wenn die Rücklage nicht reicht. "
+                   "Hinweise in den Protokollen der Eigentümerversammlung.")
+        zahl("Mehrmiete nach Renovierung (€/Monat)", "mehrmiete_monat", step=10, fmt="%.0f", minimum=0.0,
+             hilfe="Höhere Kaltmiete nach der Renovierung. Mietpreisbremse beachten (§ 556d BGB).")
+        auswahl("Bezahlung der Renovierung", "renovierung_finanzierung",
+                {"eigenkapital": "Aus zusätzlichem Eigenkapital", "darlehen": "Über das Darlehen"})
+        e_tmp = eingaben()
+        rk, rlo, rhi = renovierungskosten(e_tmp), renovierungskosten(e_tmp, "einfach"), renovierungskosten(e_tmp, "gehoben")
+        r_tmp = berechne(e_tmp)
+        zusammenfassung("Renovierung gesamt", [
+            ("Geschätzte Kosten", eur(rk["gesamt"])),
+            ("Spanne", f"{eur(rlo['gesamt'])} – {eur(rhi['gesamt'])}"),
+            ("Steuerlich", "–" if rk["gebaeude"] == 0 else (
+                "über AfA (15-%-Grenze überschritten)" if r_tmp.anschaffungsnah else "sofort absetzbar")),
+        ])
+
+    with st.expander("3 · Finanzierung"):
+        zahl("Eigenkapital für den Kauf (€)", "eigenkapital", step=1000, fmt="%.0f", minimum=0.0,
+             hilfe="Das Darlehen ergibt sich automatisch: Kaufpreis + Nebenkosten (+ ggf. Renovierung) − Eigenkapital.")
+        zahl("Sollzins (% p. a.)", "sollzins", step=0.05, prozent=True,
+             hilfe="Jährlicher Sollzins; übliche Spanne 3–5 %.")
+        zahl("Anfängliche Tilgung (% p. a.)", "tilgung", step=0.5, prozent=True,
+             hilfe="Jahressatz bezogen auf die Darlehenssumme, nicht pro Monat. Beispiel: 2 % p. a. von "
+                   "240.000 € = 4.800 € im ersten Jahr, also 400 € im Monat.")
+        auswahl("Deckung von Fehlbeträgen", "ausgleich",
+                {"kontokorrent": "Dispo / Kontokorrent", "darlehen": "Nachfinanzierung zum Darlehenszins",
+                 "ersparnis": "Aus eigenen Ersparnissen"},
+                hilfe="Reicht die Miete nicht für Zins, Tilgung und Steuern, entsteht ein Fehlbetrag (Ausgleichskonto, A14).")
+        ganzzahl("Zinsbindung (Jahre)", "zinsbindung", experte=True, minimum=1, maximum=40)
+        if S.get("experte"):
+            ak = st.number_input("Anschlusszins (% p. a.)", step=0.1, format="%.2f", key="w_anschlusszins",
+                                 value=float((S.v["anschlusszins"] if S.v["anschlusszins"] is not None
+                                              else S.v["sollzins"]) * 100),
+                                 help="Zins nach Ablauf der Zinsbindung (Basis: Sollzins).")
+            S.v["anschlusszins"] = ak / 100
+        zahl("Kontokorrentzins (% p. a.)", "kontokorrentzins", step=0.5, prozent=True, experte=True)
+        zahl("Guthabenzins / Alternativanlage (% p. a.)", "habenzins", step=0.25, prozent=True, experte=True,
+             hilfe="Zins auf Überschüsse und Rendite der risikoarmen Alternative.")
+        e_tmp = eingaben()
+        r_tmp = berechne(e_tmp)
+        zusammenfassung("Ihre Finanzierung", [
+            ("Darlehen", eur(r_tmp.darlehen)),
+            ("Monatsrate (Zins + Tilgung)", eur(r_tmp.darlehen * (e_tmp.sollzins + e_tmp.tilgung) / 12)),
+            ("davon Tilgung im 1. Jahr", eur(r_tmp.darlehen * e_tmp.tilgung / 12) + "/Monat"),
+            ("Eigenkapital gesamt", eur(r_tmp.eigenkapital_eingesetzt)),
+        ])
+
+    with st.expander("4 · Steuer und Haltedauer"):
+        S.v["steuern"] = st.checkbox("Ergebnisse nach persönlichen Steuern", value=S.v["steuern"], key="w_steuern")
+        zahl("Grenzsteuersatz (%)", "grenzsteuersatz", step=1, prozent=True, fmt="%.0f",
+             hilfe="Inkl. Solidaritätszuschlag, 0–45 %.")
+        ganzzahl("Haltedauer (Jahre)", "haltedauer", minimum=1, maximum=40,
+                 hilfe="Ab 10 Jahren ist der Verkaufsgewinn steuerfrei (§ 23 EStG).")
+        zahl("Gebäudeanteil (%)", "gebaeudeanteil", step=5, prozent=True, fmt="%.0f", experte=True,
+             hilfe="Nur das Gebäude wird abgeschrieben; üblich 60–90 %.")
+        zahl("Abgeltungsteuer Alternative (%)", "abgeltungsteuer", step=0.125, prozent=True, fmt="%.3f",
+             experte=True)
+
+    with st.expander("5 · Annahmen"):
+        zahl("Mietsteigerung (% p. a.)", "mietsteigerung", step=0.25, prozent=True,
+             hilfe="Basis 1,5 % (0–3 %). Kappungsgrenze und Mietpreisbremse beachten.")
+        zahl("Wertentwicklung (% p. a.)", "wertentwicklung", step=0.25, prozent=True,
+             hilfe="Basis 1,5 % (0–3 %). Größter Einflussfaktor neben dem Verkaufszeitpunkt.")
+        zahl("Mietausfallwagnis (% der Miete)", "mietausfall", step=0.5, prozent=True,
+             hilfe="Modellwert 2 % (ImmoWertV).")
+        zahl("Kostensteigerung (% p. a.)", "kostensteigerung", step=0.25, prozent=True, experte=True)
+        zahl("Zusätzlicher Leerstand (%)", "leerstand", step=0.5, prozent=True, experte=True,
+             hilfe="Während Leerstand zahlen Sie auch das umlagefähige Hausgeld selbst.")
+        zahl("Verkaufskosten (%)", "verkaufskosten", step=0.5, prozent=True, experte=True)
+        if S.get("experte"):
+            methode = st.radio("Verkaufswert", ["Über Wertentwicklung", "Über Exit-Faktor"], key="w_methode",
+                               index=0 if S.v["exit_faktor_delta"] is None else 1, horizontal=True)
+            if methode == "Über Exit-Faktor":
+                S.v["exit_faktor_delta"] = st.number_input(
+                    "Exit-Faktor gegenüber Kauf (±)", value=float(S.v["exit_faktor_delta"] or 0.0), step=0.5,
+                    key="w_exit", help="Kaufpreisfaktor beim Verkauf minus Kaufpreisfaktor beim Kauf (Abschnitt 4.5).")
+            else:
+                S.v["exit_faktor_delta"] = None
+
+    if not S.get("experte"):
+        st.caption("Weitere Annahmen mit Standardwerten – im Expertenmodus anpassbar.")
+
+# ---------------------------------------------------------------------------
+# Berechnung
+# ---------------------------------------------------------------------------
+
+e = eingaben()
+res = berechne(e)
+farbe = ampel(e)
+diff = res.vorteil
+
+hinweise = []
+nk_eur = e.kaufpreis * (e.grunderwerbsteuer + e.notar + e.makler)
+if e.eigenkapital < nk_eur:
+    hinweise.append(("warning", f"Das Eigenkapital deckt die Kaufnebenkosten ({eur(nk_eur)}) nicht – Finanzierung über 100 %."))
+if not 0.03 <= e.sollzins <= 0.05:
+    hinweise.append(("warning", "Der Sollzins liegt außerhalb der üblichen Spanne von 3–5 % p. a."))
+if e.hausgeld_monat <= 0:
+    hinweise.append(("warning", "Kein Hausgeld eingetragen. Es steht im Inserat oder im Wirtschaftsplan."))
+if res.renovierung["gebaeude"] > 0:
+    if res.anschaffungsnah:
+        hinweise.append(("error", "Renovierung über 15 % der Gebäudekosten: anschaffungsnaher Herstellungsaufwand, "
+                                  "nur über die AfA absetzbar (§ 6 Abs. 1 Nr. 1a EStG)."))
+    else:
+        hinweise.append(("info", "Renovierung unter der 15-%-Grenze: im ersten Jahr sofort absetzbar."))
+if e.steuern and e.haltedauer < 10:
+    hinweise.append(("warning", f"Verkauf vor Ablauf von 10 Jahren: Veräußerungsgewinn wird versteuert "
+                                f"({eur(res.veraeusserungsteuer)}, § 23 EStG)."))
+if res.jahre_mit_zuzahlung:
+    hinweise.append(("info", f"In {res.jahre_mit_zuzahlung} von {e.haltedauer} Jahren reicht die Miete nicht für "
+                             "Kosten, Zins und Tilgung. Das ist bei Tilgung üblich und heißt nicht „unrentabel“."))
+
+# ---------------------------------------------------------------------------
+# Ergebnisse
+# ---------------------------------------------------------------------------
+
+tabs = st.tabs(["Überblick", "Finanzplan", "Liquidität", "Sensitivität", "Objektvergleich",
+                "Marktpreis-Check", "Export"])
+
+with tabs[0]:
+    titel = {"grün": "Grün: lohnt sich – auch im ungünstigen Fall",
+             "gelb": "Gelb: lohnt sich nur, wenn die Annahmen eintreten",
+             "rot": "Rot: lohnt sich nicht"}[farbe]
+    text = {"grün": f"Nach {e.haltedauer} Jahren haben Sie mit der Wohnung {eur(diff)} mehr als mit der "
+                    "Alternativanlage – auch im pessimistischen Szenario.",
+            "gelb": f"Im Basisszenario liegt die Wohnung {eur(diff)} vor der Alternativanlage, im pessimistischen "
+                    "Szenario dahinter. Prüfen Sie den Reiter Sensitivität.",
+            "rot": f"Schon im Basisszenario endet die Alternativanlage {eur(-diff)} besser."}[farbe]
+    st.markdown(f"<div class='ampel' style='background:{AMPEL_HG[farbe]};color:{AMPEL_FARBE[farbe]}'>"
+                f"<h3>● {titel}</h3><div style='color:#1C2024'>{text}</div></div>", unsafe_allow_html=True)
+
+    lbl = "nach Steuern" if e.steuern else "vor Steuern"
+    m1 = res.jahre[0]["cf_nach_steuer"] / 12
+    k = st.columns(3)
+    k[0].metric("Endvermögen mit Wohnung", eur(res.endvermoegen), help=f"nach {e.haltedauer} Jahren, {lbl}")
+    k[1].metric("Endvermögen Alternativanlage", eur(res.endvermoegen_alternative),
+                help=f"Gleiches Eigenkapital zu {pct(res.zins_alternative, 2)} p. a.")
+    k[2].metric("Vorteil der Wohnung", sgn(diff))
+    k = st.columns(3)
+    k[0].metric("VoFi-Eigenkapitalrendite", pct(res.vofi_rendite),
+                delta=f"{(res.vofi_rendite - res.zins_alternative) * 100:+.1f} Pp ggü. Alternative".replace(".", ",")
+                if res.vofi_rendite is not None else None)
+    k[1].metric("Gesamtinvestition", eur(res.investition + res.renovierung["gesamt"]),
+                help=f"Darlehen {eur(res.darlehen)}")
+    k[2].metric("Monatlich im 1. Jahr", sgn(m1),
+                help="Nach Kosten, Zins, Tilgung und Steuern. Negativ = Zuzahlung.")
+
+    for art, txt in hinweise:
+        getattr(st, art)(txt)
+    with st.expander("So ist das Ergebnis zu lesen"):
+        st.write("Verglichen wird, was am Ende der Haltedauer übrig ist: bei der Wohnung der Verkaufserlös "
+                 "abzüglich Restschuld plus Ausgleichskonto, bei der Alternative das gleiche Eigenkapital, sicher "
+                 "angelegt. Die VoFi-Rendite fasst das in einer Jahresrendite zusammen.")
+        st.write("Grün: vorteilhaft im Basis- und im pessimistischen Szenario (Wert −1 Pp, Miete −1 Pp, "
+                 "laufende Kosten +25 %, Renovierung zum oberen Richtwert). Gelb: nur im Basisszenario. "
+                 "Rot: schon im Basisszenario nicht vorteilhaft.")
+        z_ek = zahlungsreihe_eigenkapital(e)
+        st.write(f"Vergleichskennzahlen: IRR des Eigenkapitals {pct(irr(z_ek))}, Kapitalwert zum Zins der "
+                 f"Alternative {eur(kapitalwert(z_ek, res.zins_alternative))}.")
+
+finanzplan = pd.DataFrame(res.jahre).rename(columns={
+    "jahr": "Jahr", "miete": "Miete", "eigentuemerkosten": "Eigentümerkosten", "mietausfall": "Mietausfall",
+    "co2": "CO₂", "zins": "Zinsen", "tilgung": "Tilgung", "cf_vor_tilgung": "CF vor Tilgung",
+    "cf_nach_tilgung": "CF nach Tilgung", "steuer": "Steuer", "cf_nach_steuer": "CF nach Steuern",
+    "zins_ausgleich": "Zins Ausgleichskonto", "ausgleichskonto": "Ausgleichskonto",
+    "restschuld": "Restschuld", "nettovermoegen": "Nettovermögen"}).set_index("Jahr")
+
+with tabs[1]:
+    st.subheader("Vollständiger Finanzplan")
+    st.caption(f"Jahr 0: Kaufpreis + Nebenkosten {eur(res.investition)}"
+               + (f", Renovierung {eur(res.renovierung['gesamt'])}" if res.renovierung["gesamt"] else "")
+               + f" · Eigenkapital {eur(res.eigenkapital_eingesetzt)} · Darlehen {eur(res.darlehen)}")
+    anzeige = finanzplan.copy()
+    for c in ["Eigentümerkosten", "Mietausfall", "CO₂", "Zinsen", "Tilgung", "Steuer"]:
+        anzeige[c] = -anzeige[c]
+    st.dataframe(anzeige.style.format(lambda x: f"{x:,.0f}".replace(",", ".")), width="stretch")
+    st.markdown(f"**Endvermögen nach Verkauf:** {eur(res.endvermoegen)} "
+                f"(Verkaufswert {eur(res.verkaufswert)} − Restschuld − Verkaufskosten/-steuer + Ausgleichskonto)")
+
+with tabs[2]:
+    st.subheader("Liquidität: Was bleibt jedes Jahr übrig?")
+    st.caption("Cashflow nach Zins, Tilgung und Steuern. Ein negativer Wert heißt nicht „unrentabel“: "
+               "Tilgung ist Vermögensaufbau.")
+    d = finanzplan.reset_index()
+    d["Art"] = np.where(d["CF nach Steuern"] >= 0, "Überschuss", "Zuzahlung")
+    balken = alt.Chart(d).mark_bar().encode(
+        x=alt.X("Jahr:O", axis=alt.Axis(labelAngle=0)), y=alt.Y("CF nach Steuern:Q", title="€ pro Jahr", axis=alt.Axis(labelExpr="replace(format(datum.value, ',.0f'), ',', '.')")),
+        color=alt.Color("Art:N", scale=alt.Scale(domain=["Überschuss", "Zuzahlung"], range=["#0B5E5A", "#C2410C"]),
+                        legend=alt.Legend(orient="top", title=None)),
+        tooltip=["Jahr", alt.Tooltip("CF nach Steuern:Q", format=",.0f")])
+    st.altair_chart(balken, width="stretch")
+    st.caption("Nettovermögen (Immobilienwert − Restschuld + Ausgleichskonto)")
+    linie = alt.Chart(d).mark_line(point=alt.OverlayMarkDef(color="#0B5E5A"), color="#0B5E5A").encode(
+        x=alt.X("Jahr:O", axis=alt.Axis(labelAngle=0)), y=alt.Y("Nettovermögen:Q", title="€", axis=alt.Axis(labelExpr="replace(format(datum.value, ',.0f'), ',', '.')")), tooltip=[alt.Tooltip("Nettovermögen:Q", format=",.0f")])
+    st.altair_chart(linie, width="stretch")
+
+with tabs[3]:
+    st.subheader("Welche Annahme bewegt das Ergebnis am stärksten?")
+    st.caption("Veränderung der VoFi-Eigenkapitalrendite in Prozentpunkten, wenn jeweils nur eine Annahme "
+               "ungünstiger ausfällt.")
+    sens = sensitivitaet(e)
+    if sens:
+        sd = pd.DataFrame([(n, v * 100) for n, v in sens], columns=["Annahme", "Pp"])
+        chart = alt.Chart(sd).mark_bar(color="#C2410C").encode(
+            x=alt.X("Pp:Q", title="Veränderung in Prozentpunkten", axis=alt.Axis(labelExpr="replace(format(datum.value, '.1f'), '.', ',')")),
+            y=alt.Y("Annahme:N", sort=None, title=None, axis=alt.Axis(labelLimit=320)), tooltip=[alt.Tooltip("Pp:Q", format=".2f")])
+        st.altair_chart(chart, width="stretch")
+    c = st.columns(3)
+    kw = kritischer_wert(e, "wertentwicklung", -0.1, 0.1)
+    kz = kritischer_wert(e, "sollzins", 0.0, 0.15)
+    c[0].metric("Kritische Wertentwicklung", "außerhalb ±10 %" if kw is None else pct(kw, 2) + " p. a.",
+                help="Darunter ist die Alternativanlage besser.")
+    c[1].metric("Kritischer Sollzins", "außerhalb 0–15 %" if kz is None else pct(kz, 2) + " p. a.",
+                help="Darüber ist die Alternativanlage besser.")
+    kr = kritischer_wert(e, "renovierung_sonstiges", e.renovierung_sonstiges, e.renovierung_sonstiges + 500_000)
+    if kr is not None:
+        c[2].metric("Renovierungspuffer", eur(kr - e.renovierung_sonstiges),
+                    help="So viel dürfte die Renovierung zusätzlich kosten, bevor die Alternative besser ist.")
+
+with tabs[4]:
+    st.subheader("Objektvergleich")
+    st.caption("Objekt eingeben, hier merken, dann das nächste eingeben. Bis zu sechs Objekte.")
+    c1, c2 = st.columns([3, 1])
+    name = c1.text_input("Bezeichnung", value=f"Objekt {len(S.objekte) + 1}")
+    if c2.button("Aktuelles Objekt merken", width="stretch", disabled=len(S.objekte) >= 6):
+        S.objekte.append({"Objekt": name, "Kaufpreis": e.kaufpreis, "Renovierung": res.renovierung["gesamt"],
+                          "Eigenkapital": res.eigenkapital_eingesetzt, "Endvermögen": res.endvermoegen,
+                          "VoFi-Rendite": res.vofi_rendite, "Vorteil": diff, "Ampel": farbe,
+                          "eingaben": dict(S.v)})
+        st.rerun()
+    if S.objekte:
+        vg = pd.DataFrame(S.objekte).drop(columns="eingaben")
+        st.dataframe(vg.style.format({
+            "Kaufpreis": eur, "Renovierung": eur, "Eigenkapital": eur, "Endvermögen": eur, "Vorteil": sgn,
+            "VoFi-Rendite": pct}), width="stretch", hide_index=True)
+        beste = max(S.objekte, key=lambda o: o["Vorteil"])
+        st.success(f"Höchster Vorteil gegenüber der Alternative: {beste['Objekt']} ({sgn(beste['Vorteil'])}).")
+        c1, c2 = st.columns(2)
+        wahl = c1.selectbox("Objekt", [o["Objekt"] for o in S.objekte])
+        if c2.button("Wieder laden"):
+            lade_werte(next(o for o in S.objekte if o["Objekt"] == wahl)["eingaben"])
+            st.rerun()
+        if c2.button("Entfernen"):
+            S.objekte = [o for o in S.objekte if o["Objekt"] != wahl]
+            st.rerun()
+    else:
+        st.info("Noch keine Objekte gemerkt.")
+
+with tabs[5]:
+    st.subheader("Marktpreis-Check")
+    st.caption("Vergleichsfaktoren gelten für einen durchschnittlichen Zustand – deshalb werden Kaufpreis und "
+               "Renovierung zusammen verglichen. Schwellen: bis +5 % marktgerecht, +5 bis +15 % prüfen, "
+               "darüber überhöht.")
+    stufe = st.radio("Vergleichsgrundlage", ["Stufe 1: Vergleichsfaktor (Gutachterausschuss)",
+                                            "Stufe 2: Eigene Vergleichsangebote"], horizontal=True)
+    vf = None
+    if stufe.startswith("Stufe 1"):
+        vf = st.number_input("Vergleichsfaktor (€/m²)", value=3900.0, step=50.0,
+                             help="Aus dem Grundstücksmarktbericht des Gutachterausschusses (§ 20 ImmoWertV).")
+    else:
+        st.write("Vergleichsangebote eintragen oder als CSV hochladen (Spalten: Preis, Wohnfläche, Baujahr, "
+                 "Zimmer, Zustand 1–3, Energie in kWh/m²a).")
+        csv = st.file_uploader("CSV-Datei", type="csv")
+        if csv is not None:
+            S.angebote = pd.read_csv(csv, sep=None, engine="python", decimal=",")
+        S.angebote = st.data_editor(S.angebote, num_rows="dynamic", width="stretch", key="w_angebote")
+        a = S.angebote.dropna(subset=["Preis", "Wohnfläche"])
+        a = a[a["Wohnfläche"] > 0]
+        if len(a) >= 30 and a[["Baujahr", "Zimmer", "Zustand", "Energie"]].notna().all().all():
+            st.markdown("**Hedonische Regression** (ab 30 Angeboten)")
+            c1, c2, c3 = st.columns(3)
+            zimmer = c1.number_input("Zimmer des Objekts", value=3.0, step=0.5)
+            zustand = c2.selectbox("Zustand des Objekts", [1, 2, 3], index=1,
+                                   format_func={1: "renovierungsbedürftig", 2: "gepflegt", 3: "neuwertig"}.get)
+            energie = c3.number_input("Energiebedarf (kWh/m²a)", value=120.0, step=10.0)
+            X = np.column_stack([np.ones(len(a)), a["Baujahr"], a["Wohnfläche"], a["Zimmer"], a["Zustand"], a["Energie"]])
+            y = np.log(a["Preis"] / a["Wohnfläche"])
+            beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+            x0 = np.array([1, e.baujahr, e.wohnflaeche, zimmer, zustand, energie])
+            vf = float(np.exp(x0 @ beta))
+            r2 = 1 - np.sum((y - X @ beta) ** 2) / np.sum((y - y.mean()) ** 2)
+            st.caption(f"Geschätzter Preis je m²: {eur(vf)} · Bestimmtheitsmaß R² = " + f"{r2:.2f}".replace(".", ","))
+        elif len(a) > 0:
+            vf = float((a["Preis"] / a["Wohnfläche"]).median())
+            st.caption(f"Median aus {len(a)} Angeboten: {eur(vf)} je m² (Regression ab 30 vollständigen Angeboten).")
+        else:
+            st.info("Noch keine Vergleichsangebote.")
+    if vf:
+        mc = marktpreis_check(e.kaufpreis, res.renovierung["gesamt"], vf, e.wohnflaeche)
+        c = st.columns(3)
+        c[0].metric("Vergleichswert", eur(mc["vergleichswert"]))
+        c[1].metric("Kaufpreis + Renovierung", eur(e.kaufpreis + res.renovierung["gesamt"]))
+        c[2].metric("Abweichung", ("+" if mc["abweichung"] > 0 else "") + pct(mc["abweichung"]))
+        {"marktgerecht": st.success, "prüfen": st.warning, "überhöht": st.error}[mc["einordnung"]](
+            {"marktgerecht": "Marktgerecht.", "prüfen": "Prüfen und nachverhandeln: 5–15 % über dem Vergleichswert.",
+             "überhöht": "Deutlich über dem Marktniveau (mehr als 15 %)."}[mc["einordnung"]])
+
+with tabs[6]:
+    st.subheader("Export")
+    st.caption("Ergebnisse zum Weitergeben oder Archivieren.")
+    puffer = io.BytesIO()
+    with pd.ExcelWriter(puffer, engine="openpyxl") as xw:
+        pd.DataFrame([(f.name, getattr(e, f.name)) for f in fields(e)],
+                     columns=["Eingangsgröße", "Wert"]).astype(str).to_excel(xw, sheet_name="Eingaben", index=False)
+        pd.DataFrame([
+            ("Ampel", farbe), ("Endvermögen", round(res.endvermoegen)),
+            ("Endvermögen Alternative", round(res.endvermoegen_alternative)), ("Vorteil", round(diff)),
+            ("VoFi-Rendite", res.vofi_rendite), ("Darlehen", round(res.darlehen)),
+            ("Gesamtinvestition", round(res.investition + res.renovierung["gesamt"])),
+        ], columns=["Kennzahl", "Wert"]).to_excel(xw, sheet_name="Ergebnis", index=False)
+        finanzplan.round(0).to_excel(xw, sheet_name="Finanzplan")
+    st.download_button("Excel-Datei herunterladen", puffer.getvalue(), file_name="bewertung.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    def pdf_bericht() -> bytes:
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+        b = io.BytesIO()
+        doc = SimpleDocTemplate(b, pagesize=landscape(A4), leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36)
+        ss = getSampleStyleSheet()
+        teile = [Paragraph("Bewertung Wohnimmobilie", ss["Title"]),
+                 Paragraph(f"Ampel: <b>{farbe}</b> – Endvermögen {eur(res.endvermoegen)} gegenüber "
+                           f"{eur(res.endvermoegen_alternative)} (Alternative), VoFi-Rendite {pct(res.vofi_rendite)}.",
+                           ss["Normal"]), Spacer(1, 12)]
+        spalten = ["Miete", "Eigentümerkosten", "Zinsen", "Tilgung", "CF nach Tilgung", "Steuer",
+                   "Ausgleichskonto", "Restschuld", "Nettovermögen"]
+        daten = [["Jahr"] + spalten] + [[str(j)] + [f"{finanzplan.loc[j, s]:,.0f}".replace(",", ".") for s in spalten]
+                                        for j in finanzplan.index]
+        t = Table(daten, repeatRows=1)
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEF1F5")),
+                               ("FONTSIZE", (0, 0), (-1, -1), 8), ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                               ("LINEBELOW", (0, 0), (-1, 0), 1, colors.black),
+                               ("LINEBELOW", (0, 1), (-1, -1), 0.25, colors.grey)]))
+        teile += [t, Spacer(1, 12)]
+        for _, txt in hinweise:
+            teile.append(Paragraph("• " + txt, ss["Normal"]))
+        doc.build(teile)
+        return b.getvalue()
+
+    st.download_button("PDF-Bericht herunterladen", pdf_bericht(), file_name="bewertung.pdf", mime="application/pdf")
+
+st.caption("Bewertungsmodell nach Kapitel 6 der Bachelorarbeit · Rechenkern geprüft mit 31 automatischen Tests "
+           "(Kontrollwert Beispielobjekt: 136.740 € nach Steuern).")
