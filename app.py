@@ -150,9 +150,8 @@ kopf_l, kopf_r = st.columns([3, 2])
 with kopf_l:
     st.markdown(
         "<div style='display:flex;align-items:center;gap:18px;margin-bottom:4px'>" + foto_html() +
-        "<div><div style='font-size:0.8rem;letter-spacing:0.06em;color:#5B636B'>IMMOBILIENBEWERTUNG</div>"
-        "<div style='font-size:1.05rem;font-weight:600;color:#0B5E5A'>Ihre Immobilienbewertung mit dem Tool "
-        "von Christian Moser</div></div></div>", unsafe_allow_html=True)
+        "<div><div style='font-size:0.85rem;letter-spacing:0.06em;color:#5B636B'>IHRE IMMOBILIENBEWERTUNG</div>"
+        "<div style='font-size:1.5rem;font-weight:700;color:#0B5E5A'>Christian Moser</div></div></div>", unsafe_allow_html=True)
     st.title("Lohnt sich diese Wohnung als Kapitalanlage?")
 with kopf_r:
     st.write("")
