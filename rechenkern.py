@@ -307,6 +307,27 @@ def sensitivitaet(e: Eingaben) -> list:
     return sorted(out, key=lambda x: abs(x[1]), reverse=True)
 
 
+def verkaufsjahre(e: Eingaben, bis: int = 30) -> list:
+    """Vorteil gegenüber der Alternative und VoFi-Rendite für jedes mögliche Verkaufsjahr."""
+    out = []
+    for t in range(1, bis + 1):
+        r = berechne(replace(e, haltedauer=t))
+        out.append({"jahr": t, "vorteil": r.vorteil, "vofi_rendite": r.vofi_rendite})
+    return out
+
+
+def break_even_jahr(e: Eingaben, bis: int = 30) -> Optional[int]:
+    """Erstes Verkaufsjahr, ab dem die Wohnung bis zum Ende des Horizonts dauerhaft vorteilhaft ist."""
+    reihe = verkaufsjahre(e, bis)
+    jahr = None
+    for zeile in reversed(reihe):
+        if zeile["vorteil"] > 0:
+            jahr = zeile["jahr"]
+        else:
+            break
+    return jahr
+
+
 def kritischer_wert(e: Eingaben, feld: str, lo: float, hi: float) -> Optional[float]:
     """Wert eines Parameters, bei dem Endvermögen = Endvermögen der Alternative."""
     def f(x):

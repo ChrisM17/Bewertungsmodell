@@ -6,7 +6,8 @@ from dataclasses import replace
 
 import pytest
 
-from rechenkern import (Eingaben, afa_satz, ampel, berechne, irr, kritischer_wert,
+from rechenkern import (Eingaben, afa_satz, ampel, berechne, break_even_jahr, irr, kritischer_wert,
+                        verkaufsjahre,
                         marktpreis_check, zahlungsreihe_eigenkapital)
 
 BASIS = Eingaben()                       # Beispielobjekt aus Kapitel 3
@@ -161,3 +162,19 @@ def test_kritische_wertentwicklung():
                                        (350_000, "überhöht")])
 def test_marktpreis_check(kp, stufe):
     assert marktpreis_check(kp, 0, 3_900, 75)["einordnung"] == stufe
+
+
+# --- 7. Break-even nach Verkaufsjahr (Abschnitt 6.4) ------------------------
+
+def test_verkaufsjahre_entspricht_einzelrechnung():
+    reihe = verkaufsjahre(BASIS, 20)
+    assert reihe[9]["vorteil"] == pytest.approx(berechne(BASIS).vorteil)
+    assert reihe[19]["vorteil"] == pytest.approx(berechne(replace(BASIS, haltedauer=20)).vorteil)
+
+
+def test_break_even_beispielobjekt_jahr_10():
+    assert break_even_jahr(BASIS) == 10
+
+
+def test_break_even_ohne_vorteil():
+    assert break_even_jahr(replace(BASIS, wertentwicklung=-0.03)) is None

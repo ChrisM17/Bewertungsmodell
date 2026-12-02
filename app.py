@@ -16,7 +16,7 @@ import streamlit as st
 from rechenkern import (RENOVIERUNG_RICHTWERTE, NIVEAU, Eingaben, ampel, berechne,
                         bewirtschaftungskosten, irr, kapitalwert, kritischer_wert,
                         marktpreis_check, renovierungskosten, sensitivitaet,
-                        zahlungsreihe_eigenkapital)
+                        verkaufsjahre, zahlungsreihe_eigenkapital)
 
 st.set_page_config(page_title="Bewertungsmodell Wohnimmobilien", page_icon="🏠", layout="wide")
 
@@ -371,6 +371,20 @@ with tabs[0]:
     k[2].metric("Monatlich im 1. Jahr", sgn(m1),
                 help="Nach Kosten, Zins, Tilgung und Steuern. Negativ = Zuzahlung.")
 
+    horizont = max(30, int(e.haltedauer))
+    reihe_vj = verkaufsjahre(e, horizont)
+    be = None
+    for zeile in reversed(reihe_vj):
+        if zeile["vorteil"] > 0:
+            be = zeile["jahr"]
+        else:
+            break
+    if be is None:
+        st.error(f"Break-even: Bei keinem Verkaufsjahr bis Jahr {horizont} ist die Wohnung dauerhaft besser "
+                 "als die Alternativanlage.")
+    else:
+        st.success(f"Break-even: Die Wohnung lohnt sich ab einem Verkauf im Jahr {be}. "
+                   "Verlauf je Verkaufsjahr im Reiter Sensitivität.")
     for art, txt in hinweise:
         getattr(st, art)(txt)
     with st.expander("So ist das Ergebnis zu lesen"):
@@ -431,6 +445,23 @@ with tabs[3]:
             x=alt.X("Pp:Q", title="Veränderung in Prozentpunkten", axis=alt.Axis(labelExpr="replace(format(datum.value, '.1f'), '.', ',')")),
             y=alt.Y("Annahme:N", sort=None, title=None, axis=alt.Axis(labelLimit=320)), tooltip=[alt.Tooltip("Pp:Q", format=".2f")])
         st.altair_chart(chart, width="stretch")
+    st.subheader("Ab wann lohnt sich die Wohnung?")
+    st.caption("Vorteil gegenüber der Alternativanlage, wenn die Wohnung im jeweiligen Jahr verkauft wird – mit allen "
+               "eingestellten Annahmen, auch dem Anschlusszins nach der Zinsbindung."
+               + (" Der Sprung im Jahr 10 entsteht durch die Steuerfreiheit des Verkaufsgewinns (§ 23 EStG)."
+                  if e.steuern else ""))
+    vj = pd.DataFrame(reihe_vj)
+    vj["Ergebnis"] = np.where(vj["vorteil"] > 0, "Wohnung besser", "Alternative besser")
+    be_chart = alt.Chart(vj).mark_bar().encode(
+        x=alt.X("jahr:O", title="Verkauf im Jahr", axis=alt.Axis(labelAngle=0)),
+        y=alt.Y("vorteil:Q", title="Vorteil ggü. Alternative (€)",
+                axis=alt.Axis(labelExpr="replace(format(datum.value, ',.0f'), ',', '.')")),
+        color=alt.Color("Ergebnis:N", scale=alt.Scale(domain=["Wohnung besser", "Alternative besser"],
+                                                      range=["#0B5E5A", "#C2410C"]),
+                        legend=alt.Legend(orient="top", title=None)),
+        tooltip=[alt.Tooltip("jahr:O", title="Jahr"), alt.Tooltip("vorteil:Q", title="Vorteil", format=",.0f"),
+                 alt.Tooltip("vofi_rendite:Q", title="VoFi-Rendite", format=".1%")])
+    st.altair_chart(be_chart, width="stretch")
     c = st.columns(3)
     kw = kritischer_wert(e, "wertentwicklung", -0.1, 0.1)
     kz = kritischer_wert(e, "sollzins", 0.0, 0.15)
@@ -567,5 +598,5 @@ with tabs[6]:
 
     st.download_button("PDF-Bericht herunterladen", pdf_bericht(), file_name="bewertung.pdf", mime="application/pdf")
 
-st.caption("Bewertungsmodell nach Kapitel 6 der Bachelorarbeit · Rechenkern geprüft mit 31 automatischen Tests "
+st.caption("Bewertungsmodell nach Kapitel 6 der Bachelorarbeit · Rechenkern geprüft mit 34 automatischen Tests "
            "(Kontrollwert Beispielobjekt: 136.740 € nach Steuern).")
