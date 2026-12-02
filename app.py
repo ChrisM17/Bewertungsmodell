@@ -143,7 +143,7 @@ def foto_html() -> str:
         return ""
     b64 = base64.b64encode(pfad.read_bytes()).decode()
     return (f"<img src='data:image/jpeg;base64,{b64}' alt='Christian Moser' "
-            "style='width:88px;height:88px;border-radius:50%;object-fit:cover;border:3px solid #E3EFEE'>")
+            "style='width:124px;height:124px;border-radius:50%;object-fit:cover;border:3px solid #E3EFEE'>")
 
 
 kopf_l, kopf_r = st.columns([3, 2])
