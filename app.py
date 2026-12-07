@@ -185,8 +185,54 @@ st.markdown(
     "<div><div style='font-size:0.85rem;letter-spacing:0.08em;color:#4A5A57'>IHRE IMMOBILIENBEWERTUNG</div>"
     "<div style='font-size:1.6rem;font-weight:700;color:#0B5E5A'>Christian Moser</div></div></div>"
     "<h1 class='hero-titel'>Lohnt sich diese Wohnung als Kapitalanlage?</h1>"
-    "<p class='hero-text'>Die fünf Eingabeschritte in der Seitenleiste ausfüllen – das Ergebnis erscheint sofort darunter.</p>"
+    "<p class='hero-text'>" + (
+        "Die fünf Eingabeschritte in der Seitenleiste ausfüllen – das Ergebnis erscheint sofort darunter."
+        if S.get("gestartet") else
+        "Bewerten Sie eine Eigentumswohnung in wenigen Minuten – mit vollständigem Finanzplan, Steuern und "
+        "einem klaren Urteil.") + "</p>"
     "</div>", unsafe_allow_html=True)
+
+# ---------------------------------------------------------------------------
+# Startseite (bis „Jetzt bewerten“ geklickt wird)
+# ---------------------------------------------------------------------------
+
+if not S.get("gestartet"):
+    st.markdown("""<style>
+[data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="stExpandSidebarButton"]{display:none}
+.stButton button[kind="primary"]{color:#FFFFFF!important;background:#0B5E5A;border-color:#0B5E5A;font-size:1.05rem;font-weight:600;min-height:52px}
+.stButton button[kind="primary"]:hover{background:#084A47!important;color:#FFFFFF!important}
+.start-karte{background:#F3F8F7;border:1px solid #DCEBE7;border-radius:14px;padding:18px 20px;height:100%}
+.start-karte .nr{display:inline-flex;width:30px;height:30px;border-radius:50%;background:#0B5E5A;color:#fff;
+ align-items:center;justify-content:center;font-weight:700;margin-bottom:8px}
+.start-karte h4{margin:0 0 6px 0;color:#123B37;padding:0}
+.start-karte p{margin:0;color:#3E5C58;font-size:0.95rem}
+</style>""", unsafe_allow_html=True)
+    _, mitte, _ = st.columns([1, 2, 1])
+    if mitte.button("Jetzt Immobilie bewerten", type="primary", width="stretch"):
+        S.gestartet = True
+        S.meldung = ("Tragen Sie in der Seitenleiste die Werte Ihrer Wohnung ein (auf dem Handy über » oben links). "
+                     "Vorbelegt ist eine Beispielwohnung.")
+        st.rerun()
+    if mitte.button("Erst ein Beispiel ansehen", width="stretch",
+                    help="Startet mit der Beispielwohnung (300.000 €, 75 m²)."):
+        lade_werte(standardwerte())
+        S.gestartet = True
+        S.meldung = "Beispielobjekt geladen. Ändern Sie links die Werte, um Ihre eigene Wohnung zu bewerten."
+        st.rerun()
+    mitte.caption("Die Bewertung ersetzt keine Anlage- oder Steuerberatung. Ihre Eingaben werden nicht gespeichert.")
+    st.write("")
+    karten = [
+        ("1", "Inserat eintragen", "Kaufpreis, Wohnfläche, Miete und Hausgeld aus dem Inserat übernehmen. "
+                                   "Alles Weitere ist mit begründeten Standardwerten vorbelegt."),
+        ("2", "Ergebnis ablesen", "Ampel, Endvermögen im Vergleich zu einer sicheren Geldanlage, Rendite und "
+                                  "monatliche Belastung – auf einen Blick."),
+        ("3", "Risiken prüfen", "Welche Annahme entscheidet? Ab wann lohnt sich der Kauf? Ist der Preis "
+                                "marktgerecht? Alles in eigenen Reitern."),
+    ]
+    for spalte, (nr, titel, text) in zip(st.columns(3), karten):
+        spalte.markdown(f"<div class='start-karte'><span class='nr'>{nr}</span><h4>{titel}</h4><p>{text}</p></div>",
+                        unsafe_allow_html=True)
+    st.stop()
 
 kopf_l, kopf_r = st.columns([1, 3])
 with kopf_l:
