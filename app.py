@@ -48,8 +48,14 @@ div[data-testid="stMetricValue"]{font-size:1.6rem}
 .ampel h3{margin:0 0 4px 0}
 .zusammenfassung{background:#E6F1EE;border-radius:10px;padding:10px 14px;font-size:0.9rem;margin:4px 0 8px 0}
 .zusammenfassung div{display:flex;justify-content:space-between;gap:12px}
-.kopf{display:flex;align-items:center;gap:18px;margin-bottom:6px;padding:14px 18px;border-radius:16px;
- background:#E6F1EE;border:1px solid #CFE3DE}
+.hero{border-radius:18px;padding:28px 34px 30px 34px;margin-bottom:14px;min-height:300px;
+ background-size:cover;background-position:right 40%;border:1px solid #CFE3DE;
+ box-shadow:0 2px 10px rgba(11,94,90,0.10)}
+.hero-name{display:flex;align-items:center;gap:18px}
+.hero-titel{font-size:2.4rem;line-height:1.15;color:#123B37;margin:22px 0 6px 0;max-width:560px;padding:0}
+.hero-text{color:#3E5C58;margin:0;max-width:520px}
+@media (max-width:700px){.hero{background-position:70% 40%;padding:20px}.hero-titel{font-size:1.7rem}
+ .hero-foto{width:84px!important;height:84px!important}}
 [data-testid="stSidebar"]{background:#EEF5F3}
 [data-testid="stSidebar"] [data-testid="stExpander"] details{background:#FFFFFF;border-color:#D5E6E1}
 [data-testid="stSidebar"] [data-testid="stExpander"] summary p{font-weight:600;color:#0B5E5A}
@@ -153,29 +159,47 @@ def foto_html() -> str:
     if not pfad.exists():
         return ""
     b64 = base64.b64encode(pfad.read_bytes()).decode()
-    return (f"<img src='data:image/jpeg;base64,{b64}' alt='Christian Moser' "
+    return (f"<img class='hero-foto' src='data:image/jpeg;base64,{b64}' alt='Christian Moser' "
             "style='width:124px;height:124px;border-radius:50%;object-fit:cover;border:3px solid #FFFFFF;box-shadow:0 1px 4px rgba(11,94,90,0.25)'>")
 
 
-kopf_l, kopf_r = st.columns([3, 2])
+@st.cache_data
+def hintergrund_b64() -> str:
+    import base64
+    from pathlib import Path
+    pfad = Path(__file__).parent / "assets" / "hintergrund.jpg"
+    return base64.b64encode(pfad.read_bytes()).decode() if pfad.exists() else ""
+
+
+bg = hintergrund_b64()
+if bg:
+    st.markdown(f"""<style>
+.hero{{background-image:linear-gradient(90deg, rgba(248,251,250,0.97) 0%, rgba(248,251,250,0.92) 34%,
+ rgba(248,251,250,0.55) 58%, rgba(248,251,250,0.0) 82%), url('data:image/jpeg;base64,{bg}')}}
+@media (max-width:700px){{.hero{{background-image:linear-gradient(180deg, rgba(248,251,250,0.90) 0%,
+ rgba(248,251,250,0.86) 70%, rgba(248,251,250,0.55) 100%), url('data:image/jpeg;base64,{bg}')}}}}
+</style>""", unsafe_allow_html=True)
+st.markdown(
+    "<div class='hero'>"
+    "<div class='hero-name'>" + foto_html() +
+    "<div><div style='font-size:0.85rem;letter-spacing:0.08em;color:#4A5A57'>IHRE IMMOBILIENBEWERTUNG</div>"
+    "<div style='font-size:1.6rem;font-weight:700;color:#0B5E5A'>Christian Moser</div></div></div>"
+    "<h1 class='hero-titel'>Lohnt sich diese Wohnung als Kapitalanlage?</h1>"
+    "<p class='hero-text'>Die fünf Eingabeschritte in der Seitenleiste ausfüllen – das Ergebnis erscheint sofort darunter.</p>"
+    "</div>", unsafe_allow_html=True)
+
+kopf_l, kopf_r = st.columns([1, 3])
 with kopf_l:
-    st.markdown(
-        "<div class='kopf'>" + foto_html() +
-        "<div><div style='font-size:0.85rem;letter-spacing:0.06em;color:#5B636B'>IHRE IMMOBILIENBEWERTUNG</div>"
-        "<div style='font-size:1.5rem;font-weight:700;color:#0B5E5A'>Christian Moser</div></div></div>", unsafe_allow_html=True)
-    st.title("Lohnt sich diese Wohnung als Kapitalanlage?")
-with kopf_r:
-    st.write("")
-    c1, c2 = st.columns(2)
-    c1.toggle("Expertenmodus", key="experte",
+    st.toggle("Expertenmodus", key="experte",
               help="Zeigt zusätzliche Annahmen. Im Basismodus gelten begründete Standardwerte.")
+with kopf_r:
+    c2, c3, c4 = st.columns(3)
     if c2.button("Beispielobjekt laden", width="stretch",
                  help="Setzt alle Eingaben auf das Beispielobjekt aus Kapitel 3 zurück "
                       "(300.000 €, 75 m², 12.000 € Miete, 450 € Hausgeld)."):
         lade_werte(standardwerte())
         S.meldung = "Beispielobjekt geladen: alle Eingaben auf die Werte aus Kapitel 3 zurückgesetzt."
         st.rerun()
-    c3, c4 = st.columns(2)
     c3.download_button("Eingaben speichern", json.dumps(S.v, ensure_ascii=False, indent=2),
                        file_name="objekt.json", mime="application/json", width="stretch")
     with c4.popover("Eingaben laden", width="stretch"):
