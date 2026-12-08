@@ -14,7 +14,7 @@ import pandas as pd
 import streamlit as st
 
 from rechenkern import (RENOVIERUNG_RICHTWERTE, NIVEAU, Eingaben, ampel, berechne, etf_vergleich,
-                        kritische_etf_rendite,
+                        kritische_etf_rendite, co2_kosten_auto, ENERGIEKLASSEN, BROWN_KLASSEN,
                         bewirtschaftungskosten, irr, kapitalwert, kritischer_wert,
                         marktpreis_check, renovierungskosten, sensitivitaet,
                         verkaufsjahre, zahlungsreihe_eigenkapital)
@@ -293,8 +293,36 @@ with st.sidebar:
              hilfe="ImmoWertV, Anlage 3 (2025: 429 € je Eigentumswohnung).")
         zahl("Modellwert Instandhaltung (€/m² p. a.)", "instandhaltung_immowertv_qm", step=0.5, experte=True,
              hilfe="ImmoWertV, Anlage 3 (2025: 14,0 €/m²). Deckt Gemeinschafts- und Sondereigentum.")
-        zahl("CO₂-Kostenanteil Vermieter (€ p. a.)", "co2_kosten_jahr", step=10, fmt="%.0f", experte=True,
-             hilfe="Anteil des Vermieters an den CO₂-Kosten nach CO2KostAufG (Abschnitt 4.6).")
+        st.markdown("**Energie**")
+        klassen = ["keine Angabe"] + list(ENERGIEKLASSEN)
+        wahl_k = st.selectbox("Energieeffizienzklasse (Energieausweis)", klassen,
+                              index=klassen.index(S.v["energieklasse"] or "keine Angabe"), key="w_energieklasse",
+                              help="Steht im Inserat bzw. Energieausweis. Ab Klasse F rechnet das Modell mit einem "
+                                   "Wertabschlag (Brown Discount); daraus werden außerdem die CO₂-Kosten des "
+                                   "Vermieters geschätzt (Abschnitt 4.6).")
+        S.v["energieklasse"] = None if wahl_k == "keine Angabe" else wahl_k
+        if S.v["energieklasse"]:
+            auswahl("Heizung", "heizung", {"gas": "Gas", "oel": "Öl", "fernwaerme": "Fernwärme",
+                                           "waermepumpe": "Wärmepumpe / Strom"},
+                    hilfe="Bestimmt den CO₂-Ausstoß. Fernwärme wird nicht automatisch berechnet – "
+                          "CO₂-Kosten ggf. im Expertenmodus von Hand eintragen.")
+            kw = st.number_input("Energiekennwert (kWh/m²a), 0 = aus der Klasse", min_value=0.0, step=5.0,
+                                 format="%.0f", value=float(S.v["energiekennwert"] or 0), key="w_energiekennwert",
+                                 help="Endenergiebedarf bzw. -verbrauch laut Energieausweis. Ohne Angabe nimmt "
+                                      "das Modell den Mittelwert der Klasse.")
+            S.v["energiekennwert"] = kw or None
+            zahl("CO₂-Preis (€/t)", "co2_preis", step=5, fmt="%.0f", experte=True,
+                 hilfe="Annahme. 2026 gilt ein Preiskorridor von 55–65 €/t; ab 2027 soll der europäische "
+                       "Emissionshandel greifen.")
+            if S.get("experte"):
+                S.v["neue_fossile_heizung"] = st.checkbox(
+                    "Neue Gas-/Ölheizung nach dem 29.07.2026 eingebaut", value=S.v["neue_fossile_heizung"],
+                    key="w_neue_fossile", help="Dann teilen sich Vermieter und Mieter die CO₂-Kosten hälftig "
+                                               "(CO2KostAufG § 5a). Vereinfachung: ab dem ersten Jahr.")
+            zahl("Wertabschlag ab Klasse F (Pp p. a.)", "brown_discount", step=0.25, prozent=True, experte=True,
+                 hilfe="Brown Discount: Die Wertentwicklung sinkt bei Klasse F, G und H um diesen Wert (4.6).")
+        zahl("Zusätzliche CO₂-Kosten Vermieter (€ p. a.)", "co2_kosten_jahr", step=10, fmt="%.0f", experte=True,
+             hilfe="Von Hand, z. B. aus der Heizkostenabrechnung oder bei Fernwärme. Wird zum geschätzten Wert addiert.")
         e_tmp = eingaben()
         r_tmp = berechne(e_tmp)
         bk = bewirtschaftungskosten(e_tmp, 1, e_tmp.jahreskaltmiete + 12 * e_tmp.mehrmiete_monat)
@@ -304,6 +332,9 @@ with st.sidebar:
             ("(1) Hausgeld nicht umlagefähig", eur(bk["hausgeld_nu"]) + "/Jahr"),
             ("(2) Untergrenze ImmoWertV", eur(bk["untergrenze"]) + "/Jahr"),
             ("Angesetzt (höherer Wert)", eur(bk["eigentuemer"]) + "/Jahr"),
+            *([("CO₂-Kosten Vermieter", f"{eur(co2_kosten_auto(e_tmp)['kosten'])}/Jahr "
+                                         f"({pct(co2_kosten_auto(e_tmp)['anteil'], 0)} Anteil)")]
+              if e_tmp.energieklasse else []),
             ("Laufende Kosten Jahr 1", eur(bk["gesamt"]) + (
                 f" = {pct(bk['gesamt'] / e_tmp.jahreskaltmiete)} der Miete" if e_tmp.jahreskaltmiete else "")),
         ])
@@ -468,6 +499,15 @@ if res.renovierung["gebaeude"] > 0:
 if e.steuern and e.haltedauer < 10:
     hinweise.append(("warning", f"Verkauf vor Ablauf von 10 Jahren: Veräußerungsgewinn wird versteuert "
                                 f"({eur(res.veraeusserungsteuer)}, § 23 EStG)."))
+if e.energieklasse in BROWN_KLASSEN:
+    hinweise.append(("warning", f"Energieklasse {e.energieklasse}: Das Modell senkt die Wertentwicklung um "
+                                f"{pct(e.brown_discount, 1).replace(' %', '')} Prozentpunkte pro Jahr (Brown Discount). "
+                                "Mit steigenden Anforderungen drohen Sanierungskosten oder ein schwerer Verkauf."))
+if e.energieklasse and e.heizung in ("gas", "oel") and not e.neue_fossile_heizung:
+    c2 = co2_kosten_auto(e)
+    if c2["anteil"] >= 0.5:
+        hinweise.append(("info", f"CO₂-Kosten: Als Vermieter tragen Sie rund {pct(c2['anteil'], 0)} "
+                                 f"(ca. {eur(c2['kosten'])} im ersten Jahr). Ein steigender CO₂-Preis erhöht diesen Betrag."))
 if e.liquiditaetsreserve > 0:
     if res.reserve_reicht_bis is None:
         hinweise.append(("info", f"Die Liquiditätsreserve von {eur(e.liquiditaetsreserve)} reicht über die ganze "
@@ -760,5 +800,5 @@ with tabs[6]:
 
     st.download_button("PDF-Bericht herunterladen", pdf_bericht(), file_name="bewertung.pdf", mime="application/pdf")
 
-st.caption("Bewertungsmodell nach Kapitel 6 der Bachelorarbeit · Rechenkern geprüft mit 42 automatischen Tests "
+st.caption("Bewertungsmodell nach Kapitel 6 der Bachelorarbeit · Rechenkern geprüft mit 52 automatischen Tests "
            "(Kontrollwert Beispielobjekt: 136.740 € nach Steuern).")

@@ -8,7 +8,7 @@ Bewertungsmodells für Wohnimmobilieninvestitionen“ (Hochschule Pforzheim).
 | Datei | Inhalt |
 |---|---|
 | `rechenkern.py` | Rechenlogik nach Kapitel 6.3 (VoFi, Steuer, Ausgleichskonto, Kennzahlen, Ampel, Sensitivität, Marktpreis-Check) |
-| `test_rechenkern.py` | 42 automatische Tests gegen die Kontrollrechnungen der Arbeit |
+| `test_rechenkern.py` | 52 automatische Tests gegen die Kontrollrechnungen der Arbeit |
 | `app.py` | Oberfläche (Streamlit) |
 | `requirements.txt` | benötigte Python-Pakete |
 

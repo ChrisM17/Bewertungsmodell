@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 
-from rechenkern import (Eingaben, afa_satz, ampel, berechne, break_even_jahr, etf_vergleich, irr,
+from rechenkern import (co2_kosten_auto, vermieteranteil_co2, Eingaben, afa_satz, ampel, berechne, break_even_jahr, etf_vergleich, irr,
                         kritische_etf_rendite, kritischer_wert,
                         verkaufsjahre,
                         marktpreis_check, zahlungsreihe_eigenkapital)
@@ -232,3 +232,34 @@ def test_renovierung_aus_reserve():
     assert r.eigenkapital_eingesetzt == pytest.approx(120_000)
     assert r.darlehen == pytest.approx(240_000)
     assert r.jahre[0]["zins_ausgleich"] == pytest.approx((30_000 - 18_000) * 0.025)
+
+
+# --- 10. Energie (Abschnitt 4.6) ------------------------------------------------
+
+def test_ohne_energieangabe_unveraendert():
+    assert co2_kosten_auto(BASIS)["kosten"] == 0
+    assert berechne(BASIS).endvermoegen == pytest.approx(136_740, abs=EURO)
+
+
+@pytest.mark.parametrize("kg, anteil", [(11.9, 0.0), (12.0, 0.10), (23.1, 0.30), (51.9, 0.80), (52.0, 0.95)])
+def test_stufenmodell_co2kostaufg(kg, anteil):
+    assert vermieteranteil_co2(kg) == anteil
+
+
+def test_co2_kosten_klasse_d_gas():
+    c = co2_kosten_auto(replace(BASIS, energieklasse="D"))
+    assert c["anteil"] == 0.30
+    assert c["kosten"] == pytest.approx(115 * 75 * 0.201 / 1000 * 60 * 0.30)
+
+
+def test_waermepumpe_keine_co2_kosten():
+    assert co2_kosten_auto(replace(BASIS, energieklasse="G", heizung="waermepumpe"))["kosten"] == 0
+
+
+def test_neue_fossile_heizung_haelftig():
+    assert co2_kosten_auto(replace(BASIS, energieklasse="H", neue_fossile_heizung=True))["anteil"] == 0.5
+
+
+def test_brown_discount_ab_klasse_f():
+    assert berechne(replace(BASIS, energieklasse="E")).verkaufswert == pytest.approx(300_000 * 1.015 ** 10)
+    assert berechne(replace(BASIS, energieklasse="F")).verkaufswert == pytest.approx(300_000 * 1.010 ** 10)

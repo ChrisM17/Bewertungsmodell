@@ -47,7 +47,14 @@ class Eingaben:
     instandhaltung_immowertv_qm: float = 14.0
     mietausfall: float = 0.02
     kostensteigerung: float = 0.015
-    co2_kosten_jahr: float = 0.0
+    co2_kosten_jahr: float = 0.0          # zusätzlich von Hand (z. B. aus der Heizkostenabrechnung)
+    # Energie (Abschnitt 4.6)
+    energieklasse: Optional[str] = None   # "A+" … "H"; None = keine Angabe
+    energiekennwert: Optional[float] = None  # kWh/m²a; None = Mittelwert der Klasse
+    heizung: str = "gas"                  # "gas", "oel", "fernwaerme", "waermepumpe"
+    co2_preis: float = 60.0               # €/t CO₂ (Annahme)
+    neue_fossile_heizung: bool = False    # Einbau nach dem 29.07.2026 → CO₂-Kosten 50/50
+    brown_discount: float = 0.005         # Abschlag auf die Wertentwicklung ab Klasse F
     # Zustand und Renovierung
     renovierung: tuple = ()               # z. B. ("kueche", "bad")
     renovierung_niveau: str = "mittel"
@@ -119,6 +126,37 @@ def renovierungskosten(e: Eingaben, niveau: Optional[str] = None) -> dict:
     return {"gebaeude": bau, "kueche": kueche, "gesamt": bau + kueche}
 
 
+# Energie: Klassenmitten (Endenergie kWh/m²a, Klassengrenzen des Energieausweises nach GEG),
+# Emissionsfaktoren (kg CO₂/kWh) und Stufenmodell des CO2KostAufG (Anlage).
+ENERGIEKLASSEN = {"A+": 25, "A": 40, "B": 62, "C": 87, "D": 115, "E": 145, "F": 180, "G": 225, "H": 275}
+EMISSIONSFAKTOR = {"gas": 0.201, "oel": 0.266, "fernwaerme": 0.0, "waermepumpe": 0.0}
+CO2_STUFEN = [(12, 0.0), (17, 0.10), (22, 0.20), (27, 0.30), (32, 0.40), (37, 0.50), (42, 0.60),
+              (47, 0.70), (52, 0.80)]  # bis unter x kg CO₂/m²a → Vermieteranteil; ab 52: 95 %
+BROWN_KLASSEN = ("F", "G", "H")
+
+
+def vermieteranteil_co2(kg_je_qm: float) -> float:
+    for grenze, anteil in CO2_STUFEN:
+        if kg_je_qm < grenze:
+            return anteil
+    return 0.95
+
+
+def co2_kosten_auto(e: "Eingaben") -> dict:
+    """Vermieteranteil an den CO₂-Kosten im ersten Jahr aus Energiekennwert, Fläche und Heizung."""
+    if e.energieklasse is None and e.energiekennwert is None:
+        return {"kennwert": None, "kg_je_qm": 0.0, "anteil": 0.0, "kosten": 0.0}
+    kennwert = e.energiekennwert if e.energiekennwert else ENERGIEKLASSEN.get(e.energieklasse, 0)
+    kg = kennwert * EMISSIONSFAKTOR.get(e.heizung, 0.0)
+    anteil = 0.5 if (e.neue_fossile_heizung and e.heizung in ("gas", "oel")) else vermieteranteil_co2(kg)
+    kosten = kennwert * e.wohnflaeche * EMISSIONSFAKTOR.get(e.heizung, 0.0) / 1000 * e.co2_preis * anteil
+    return {"kennwert": kennwert, "kg_je_qm": kg, "anteil": anteil, "kosten": kosten}
+
+
+def wertentwicklung_effektiv(e: "Eingaben") -> float:
+    return e.wertentwicklung - (e.brown_discount if e.energieklasse in BROWN_KLASSEN else 0.0)
+
+
 def bewirtschaftungskosten(e: Eingaben, t: int, miete_brutto: float) -> dict:
     """BK_t = max(s_nu * HG_t ; U_t) + s_MA * M_t + l_t * (1 - s_nu) * HG_t + CO2_t."""
     kf = (1 + e.kostensteigerung) ** (t - 1) * e.kostenfaktor
@@ -128,7 +166,7 @@ def bewirtschaftungskosten(e: Eingaben, t: int, miete_brutto: float) -> dict:
     eigentuemer = max(hg_nu, untergrenze)
     mietausfall = e.mietausfall * miete_brutto
     leerstand_hg = e.leerstand * (1 - e.anteil_nicht_umlagefaehig) * hg_t * e.kostenfaktor
-    co2 = e.co2_kosten_jahr * kf
+    co2 = (e.co2_kosten_jahr + co2_kosten_auto(e)["kosten"]) * kf
     return {
         "hausgeld_nu": hg_nu, "untergrenze": untergrenze, "eigentuemer": eigentuemer,
         "mietausfall": mietausfall, "leerstand_hausgeld": leerstand_hg, "co2": co2,
@@ -218,7 +256,7 @@ def berechne(e: Eingaben) -> Ergebnis:
         konto = konto + z_konto + cf_nach_steuer
         if reserve_reicht_bis is None and konto < 0:
             reserve_reicht_bis = t - 1
-        wert_t = e.kaufpreis * (1 + e.wertentwicklung) ** t
+        wert_t = e.kaufpreis * (1 + wertentwicklung_effektiv(e)) ** t
         jahre.append({
             "jahr": t, "miete": miete, "eigentuemerkosten": bk["eigentuemer"],
             "mietausfall": bk["mietausfall"] + bk["leerstand_hausgeld"], "co2": bk["co2"],
@@ -230,7 +268,7 @@ def berechne(e: Eingaben) -> Ergebnis:
         })
 
     if e.exit_faktor_delta is None:
-        vt = e.kaufpreis * (1 + e.wertentwicklung) ** T
+        vt = e.kaufpreis * (1 + wertentwicklung_effektiv(e)) ** T
     else:
         faktor_kauf = e.kaufpreis / e.jahreskaltmiete
         miete_verkauf = (e.jahreskaltmiete + 12 * e.mehrmiete_monat) * (1 + e.mietsteigerung) ** T
@@ -353,6 +391,11 @@ def sensitivitaet(e: Eingaben) -> list:
         tests.append(("Verkauf ein Jahr früher", replace(e, haltedauer=e.haltedauer - 1)))
     if renovierungskosten(e)["gesamt"] > 0:
         tests.append(("Renovierung +50 %", replace(e, renovierungsfaktor=1.5)))
+    klassen = list(ENERGIEKLASSEN)
+    if e.energieklasse in klassen and e.energieklasse != "H":
+        schlechter = klassen[klassen.index(e.energieklasse) + 1]
+        tests.append((f"Energieklasse {schlechter} statt {e.energieklasse}",
+                      replace(e, energieklasse=schlechter, energiekennwert=None)))
     if e.steuern:
         tests.append(("Grenzsteuersatz 0 %", replace(e, grenzsteuersatz=0.0)))
     out = []
