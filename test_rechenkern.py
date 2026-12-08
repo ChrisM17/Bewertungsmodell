@@ -6,7 +6,8 @@ from dataclasses import replace
 
 import pytest
 
-from rechenkern import (Eingaben, afa_satz, ampel, berechne, break_even_jahr, irr, kritischer_wert,
+from rechenkern import (Eingaben, afa_satz, ampel, berechne, break_even_jahr, etf_vergleich, irr,
+                        kritische_etf_rendite, kritischer_wert,
                         verkaufsjahre,
                         marktpreis_check, zahlungsreihe_eigenkapital)
 
@@ -178,3 +179,28 @@ def test_break_even_beispielobjekt_jahr_10():
 
 def test_break_even_ohne_vorteil():
     assert break_even_jahr(replace(BASIS, wertentwicklung=-0.03)) is None
+
+
+# --- 8. ETF-Vergleich ---------------------------------------------------------
+
+def test_etf_endvermoegen_nach_steuern():
+    wert = 90_000 * 1.058 ** 10
+    soll = wert - (wert - 90_000) * 0.7 * 0.26375
+    assert etf_vergleich(BASIS)["endvermoegen"] == pytest.approx(soll)
+
+
+def test_etf_vor_steuern_ohne_steuer():
+    r = etf_vergleich(VOR_STEUERN)
+    assert r["steuer"] == 0 and r["endvermoegen"] == pytest.approx(90_000 * 1.058 ** 10)
+
+
+def test_kritische_etf_rendite_gleichstand():
+    x = kritische_etf_rendite(BASIS)
+    ev = etf_vergleich(replace(BASIS, etf_rendite=x))["endvermoegen"]
+    assert ev == pytest.approx(berechne(BASIS).endvermoegen, abs=EURO)
+
+
+def test_sichere_alternative_getrennt_vom_kontozins():
+    e = replace(BASIS, alternative_zins=0.03)
+    assert berechne(e).endvermoegen == pytest.approx(berechne(BASIS).endvermoegen)
+    assert berechne(e).endvermoegen_alternative > berechne(BASIS).endvermoegen_alternative

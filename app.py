@@ -13,7 +13,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from rechenkern import (RENOVIERUNG_RICHTWERTE, NIVEAU, Eingaben, ampel, berechne,
+from rechenkern import (RENOVIERUNG_RICHTWERTE, NIVEAU, Eingaben, ampel, berechne, etf_vergleich,
+                        kritische_etf_rendite,
                         bewirtschaftungskosten, irr, kapitalwert, kritischer_wert,
                         marktpreis_check, renovierungskosten, sensitivitaet,
                         verkaufsjahre, zahlungsreihe_eigenkapital)
@@ -362,8 +363,15 @@ with st.sidebar:
                                  help="Zins nach Ablauf der Zinsbindung (Basis: Sollzins).")
             S.v["anschlusszins"] = ak / 100
         zahl("Kontokorrentzins (% p. a.)", "kontokorrentzins", step=0.5, prozent=True, experte=True)
-        zahl("Guthabenzins / Alternativanlage (% p. a.)", "habenzins", step=0.25, prozent=True, experte=True,
-             hilfe="Zins auf Überschüsse und Rendite der risikoarmen Alternative.")
+        zahl("Guthabenzins Konto (% p. a.)", "habenzins", step=0.25, prozent=True, experte=True,
+             hilfe="Zins auf Überschüsse im Ausgleichskonto (Tages- oder Festgeld).")
+        if S.get("experte"):
+            az = st.number_input("Zins sichere Alternativanlage (% p. a.)", step=0.25, format="%.2f", key="w_altzins",
+                                 value=float((S.v["alternative_zins"] if S.v["alternative_zins"] is not None
+                                              else S.v["habenzins"]) * 100),
+                                 help="Rendite einer risikoarmen Anlage (Tages-/Festgeld, Anleihen). Grundlage für "
+                                      "Ampel und VoFi-Vergleich. Zinsen werden jährlich versteuert.")
+            S.v["alternative_zins"] = az / 100
         e_tmp = eingaben()
         r_tmp = berechne(e_tmp)
         zusammenfassung("Ihre Finanzierung", [
@@ -404,6 +412,19 @@ with st.sidebar:
                     key="w_exit", help="Kaufpreisfaktor beim Verkauf minus Kaufpreisfaktor beim Kauf (Abschnitt 4.5).")
             else:
                 S.v["exit_faktor_delta"] = None
+
+    with st.expander("6 · Vergleich mit ETF"):
+        st.caption("Was würde dasselbe Eigenkapital in einem breit gestreuten Aktien-ETF bringen? "
+                   "Steuern berechnet das Tool selbst.")
+        zahl("ETF-Rendite vor Kosten und Steuern (% p. a.)", "etf_rendite", step=0.5, prozent=True,
+             hilfe="Kursentwicklung plus wieder angelegte Dividenden, langfristiger Durchschnitt. Eine Annahme – "
+                   "die tatsächliche Entwicklung schwankt stark.")
+        zahl("Laufende Kosten / TER (% p. a.)", "etf_ter", step=0.05, prozent=True,
+             hilfe="Total Expense Ratio laut Factsheet des ETF, meist 0,05–0,5 %.")
+        zahl("Kaufkosten (%)", "etf_kaufkosten", step=0.1, prozent=True, experte=True)
+        zahl("Verkaufskosten (%)", "etf_verkaufskosten", step=0.1, prozent=True, experte=True)
+        zahl("Teilfreistellung (%)", "etf_teilfreistellung", step=5, prozent=True, fmt="%.0f", experte=True,
+             hilfe="Aktienfonds: 30 % der Erträge steuerfrei (§ 20 Abs. 1 InvStG).")
 
     if not S.get("experte"):
         st.caption("Weitere Annahmen mit Standardwerten – im Expertenmodus anpassbar.")
@@ -461,7 +482,7 @@ with tabs[0]:
     m1 = res.jahre[0]["cf_nach_steuer"] / 12
     k = st.columns(3)
     k[0].metric("Endvermögen mit Wohnung", eur(res.endvermoegen), help=f"nach {e.haltedauer} Jahren, {lbl}")
-    k[1].metric("Endvermögen Alternativanlage", eur(res.endvermoegen_alternative),
+    k[1].metric("Endvermögen sichere Anlage", eur(res.endvermoegen_alternative),
                 help=f"Gleiches Eigenkapital zu {pct(res.zins_alternative, 2)} p. a.")
     k[2].metric("Vorteil der Wohnung", sgn(diff))
     k = st.columns(3)
@@ -487,6 +508,12 @@ with tabs[0]:
     else:
         st.success(f"Break-even: Die Wohnung lohnt sich ab einem Verkauf im Jahr {be}. "
                    "Verlauf je Verkaufsjahr im Reiter Sensitivität.")
+    etf = etf_vergleich(e)
+    d_etf = res.endvermoegen - etf["endvermoegen"]
+    st.info(f"**Vergleich mit ETF** ({pct(e.etf_rendite)} p. a. vor Kosten und Steuern): Endvermögen ETF "
+            f"{eur(etf['endvermoegen'])}, Wohnung {sgn(d_etf)} gegenüber ETF. Nettorendite Wohnung "
+            f"{pct(res.vofi_rendite)} gegenüber ETF {pct(etf['nettorendite'])}. "
+            "Achtung: unterschiedliches Risiko – Details im Reiter Sensitivität.")
     for art, txt in hinweise:
         getattr(st, art)(txt)
     with st.expander("So ist das Ergebnis zu lesen"):
@@ -575,6 +602,18 @@ with tabs[3]:
     if kr is not None:
         c[2].metric("Renovierungspuffer", eur(kr - e.renovierung_sonstiges),
                     help="So viel dürfte die Renovierung zusätzlich kosten, bevor die Alternative besser ist.")
+    st.subheader("Wohnung oder ETF?")
+    ke = kritische_etf_rendite(e)
+    c = st.columns(3)
+    c[0].metric("Nettorendite Wohnung", pct(res.vofi_rendite), help="VoFi-Eigenkapitalrendite " + lbl)
+    c[1].metric("Nettorendite ETF", pct(etf["nettorendite"]),
+                help=f"nach TER, Kosten und Steuern; ETF-Steuer {eur(etf['steuer'])} beim Verkauf")
+    c[2].metric("Kritische ETF-Rendite", "außerhalb −5 bis 30 %" if ke is None else pct(ke) + " p. a.",
+                help="Bringt der ETF vor Kosten und Steuern mehr als diesen Wert, ist er besser als die Wohnung.")
+    st.caption("Beide Werte sind Nettorenditen auf dasselbe Eigenkapital nach Kosten und Steuern und damit direkt "
+               "vergleichbar. Nicht enthalten ist das Risiko: Ein ETF schwankt stärker im Kurs und ist jederzeit "
+               "verkäuflich, die Wohnung bringt Hebel, Mietausfall- und Instandhaltungsrisiken und ist schwer "
+               "verkäuflich. Vereinfachung: Vorabpauschale und Sparerpauschbetrag bleiben unberücksichtigt.")
 
 with tabs[4]:
     st.subheader("Objektvergleich")
@@ -664,7 +703,8 @@ with tabs[6]:
         pd.DataFrame([
             ("Ampel", farbe), ("Endvermögen", round(res.endvermoegen)),
             ("Endvermögen Alternative", round(res.endvermoegen_alternative)), ("Vorteil", round(diff)),
-            ("VoFi-Rendite", res.vofi_rendite), ("Darlehen", round(res.darlehen)),
+            ("VoFi-Rendite", res.vofi_rendite), ("Endvermögen ETF", round(etf_vergleich(e)["endvermoegen"])),
+            ("Nettorendite ETF", etf_vergleich(e)["nettorendite"]), ("Darlehen", round(res.darlehen)),
             ("Gesamtinvestition", round(res.investition + res.renovierung["gesamt"])),
         ], columns=["Kennzahl", "Wert"]).to_excel(xw, sheet_name="Ergebnis", index=False)
         finanzplan.round(0).to_excel(xw, sheet_name="Finanzplan")
@@ -700,5 +740,5 @@ with tabs[6]:
 
     st.download_button("PDF-Bericht herunterladen", pdf_bericht(), file_name="bewertung.pdf", mime="application/pdf")
 
-st.caption("Bewertungsmodell nach Kapitel 6 der Bachelorarbeit · Rechenkern geprüft mit 34 automatischen Tests "
+st.caption("Bewertungsmodell nach Kapitel 6 der Bachelorarbeit · Rechenkern geprüft mit 38 automatischen Tests "
            "(Kontrollwert Beispielobjekt: 136.740 € nach Steuern).")

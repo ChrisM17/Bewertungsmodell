@@ -63,7 +63,8 @@ class Eingaben:
     anschlusszins: Optional[float] = None  # None = Sollzins
     ausgleich: str = "kontokorrent"         # "kontokorrent", "darlehen", "ersparnis"
     kontokorrentzins: float = 0.06
-    habenzins: float = 0.025
+    habenzins: float = 0.025              # Guthabenzins des Ausgleichskontos
+    alternative_zins: Optional[float] = None  # sichere Alternative; None = Guthabenzins
     # Steuer und Haltedauer
     steuern: bool = True
     grenzsteuersatz: float = 0.42
@@ -77,6 +78,12 @@ class Eingaben:
     exit_faktor_delta: Optional[float] = None  # None = Verkaufswert über Wertentwicklung
     verkaufskosten: float = 0.0
     # nur für Sensitivitäten
+    # ETF-Vergleich (zusätzliche, risikobehaftete Alternative)
+    etf_rendite: float = 0.06            # Gesamtrendite vor Kosten und Steuern (Kurs + Dividenden)
+    etf_ter: float = 0.002               # laufende Kosten p. a.
+    etf_kaufkosten: float = 0.0
+    etf_verkaufskosten: float = 0.0
+    etf_teilfreistellung: float = 0.30   # Aktienfonds, § 20 Abs. 1 InvStG
     kostenfaktor: float = 1.0
     renovierungsfaktor: float = 1.0
 
@@ -226,7 +233,8 @@ def berechne(e: Eingaben) -> Ergebnis:
     st_veraeuss = max(0.0, vt - vk - buchwert) * e.grenzsteuersatz if (e.steuern and T < 10) else 0.0
     ev = vt - vk - rest + konto - st_veraeuss
 
-    z_alt = e.habenzins * (1 - e.abgeltungsteuer) if e.steuern else e.habenzins
+    zins_alt = e.habenzins if e.alternative_zins is None else e.alternative_zins
+    z_alt = zins_alt * (1 - e.abgeltungsteuer) if e.steuern else zins_alt
     ev_alt = ek_eingesetzt * (1 + z_alt) ** T
     r = (ev / ek_eingesetzt) ** (1 / T) - 1 if ek_eingesetzt > 0 and ev > 0 else None
 
@@ -265,6 +273,45 @@ def zahlungsreihe_eigenkapital(e: Eingaben) -> list:
     z = [-res.eigenkapital_eingesetzt] + [j["cf_nach_steuer"] for j in res.jahre]
     z[-1] += res.verkaufswert * (1 - e.verkaufskosten) - res.jahre[-1]["restschuld"] - res.veraeusserungsteuer
     return z
+
+
+# ---------------------------------------------------------------------------
+# ETF-Vergleich
+# ---------------------------------------------------------------------------
+
+def etf_vergleich(e: Eingaben) -> dict:
+    """Endvermögen und Nettorendite, wenn dasselbe Eigenkapital in einen thesaurierenden ETF fließt.
+
+    Vereinfachungen: konstante Rendite, Steuer vollständig beim Verkauf (Vorabpauschale
+    nicht berücksichtigt), Sparerpauschbetrag nicht berücksichtigt.
+    """
+    T = max(1, int(round(e.haltedauer)))
+    ek = berechne(e).eigenkapital_eingesetzt
+    wert = ek * (1 - e.etf_kaufkosten) * (1 + e.etf_rendite - e.etf_ter) ** T
+    verkaufskosten = wert * e.etf_verkaufskosten
+    gewinn = wert - verkaufskosten - ek
+    steuer = max(0.0, gewinn) * (1 - e.etf_teilfreistellung) * e.abgeltungsteuer if e.steuern else 0.0
+    ev = wert - verkaufskosten - steuer
+    r = (ev / ek) ** (1 / T) - 1 if ek > 0 and ev > 0 else None
+    return {"endvermoegen": ev, "steuer": steuer, "nettorendite": r, "eigenkapital": ek}
+
+
+def kritische_etf_rendite(e: Eingaben, lo: float = -0.05, hi: float = 0.30) -> Optional[float]:
+    """ETF-Rendite (vor Kosten und Steuern), bei der ETF und Wohnung gleich viel Endvermögen bringen."""
+    ev_immo = berechne(e).endvermoegen
+
+    def f(x):
+        return etf_vergleich(replace(e, etf_rendite=x))["endvermoegen"] - ev_immo
+    f_lo = f(lo)
+    if f_lo * f(hi) > 0:
+        return None
+    for _ in range(80):
+        m = (lo + hi) / 2
+        if f(m) * f_lo > 0:
+            lo, f_lo = m, f(m)
+        else:
+            hi = m
+    return (lo + hi) / 2
 
 
 # ---------------------------------------------------------------------------
