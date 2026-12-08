@@ -204,3 +204,31 @@ def test_sichere_alternative_getrennt_vom_kontozins():
     e = replace(BASIS, alternative_zins=0.03)
     assert berechne(e).endvermoegen == pytest.approx(berechne(BASIS).endvermoegen)
     assert berechne(e).endvermoegen_alternative > berechne(BASIS).endvermoegen_alternative
+
+
+# --- 9. Liquiditätsreserve ----------------------------------------------------
+
+def test_reserve_null_aendert_nichts():
+    assert berechne(replace(BASIS, liquiditaetsreserve=0)).endvermoegen == pytest.approx(136_740, abs=EURO)
+
+
+def test_reserve_startet_auf_ausgleichskonto():
+    e = replace(BASIS, liquiditaetsreserve=20_000)
+    r, b = berechne(e), berechne(BASIS)
+    assert r.eigenkapital_eingesetzt == pytest.approx(110_000)
+    assert r.jahre[0]["zins_ausgleich"] == pytest.approx(20_000 * 0.025)
+    assert r.endvermoegen_alternative > b.endvermoegen_alternative
+
+
+def test_reserve_reicht_bis():
+    r = berechne(replace(BASIS, liquiditaetsreserve=10_000))
+    t = r.reserve_reicht_bis
+    assert t is not None and r.jahre[t - 1]["ausgleichskonto"] >= 0 and r.jahre[t]["ausgleichskonto"] < 0
+
+
+def test_renovierung_aus_reserve():
+    e = replace(BASIS, liquiditaetsreserve=30_000, renovierung=("bad",), renovierung_finanzierung="reserve")
+    r = berechne(e)
+    assert r.eigenkapital_eingesetzt == pytest.approx(120_000)
+    assert r.darlehen == pytest.approx(240_000)
+    assert r.jahre[0]["zins_ausgleich"] == pytest.approx((30_000 - 18_000) * 0.025)

@@ -326,7 +326,10 @@ with st.sidebar:
         zahl("Mehrmiete nach Renovierung (€/Monat)", "mehrmiete_monat", step=10, fmt="%.0f", minimum=0.0,
              hilfe="Höhere Kaltmiete nach der Renovierung. Mietpreisbremse beachten (§ 556d BGB).")
         auswahl("Bezahlung der Renovierung", "renovierung_finanzierung",
-                {"eigenkapital": "Aus zusätzlichem Eigenkapital", "darlehen": "Über das Darlehen"})
+                {"eigenkapital": "Aus zusätzlichem Eigenkapital", "darlehen": "Über das Darlehen",
+                 "reserve": "Aus der Liquiditätsreserve (Schritt 3)"},
+                hilfe="Bei „Liquiditätsreserve“ wird die Renovierung aus dem Puffer bezahlt, den Sie in Schritt 3 "
+                      "angeben. Reicht er nicht, läuft der Rest wie andere Fehlbeträge über das Ausgleichskonto.")
         e_tmp = eingaben()
         rk, rlo, rhi = renovierungskosten(e_tmp), renovierungskosten(e_tmp, "einfach"), renovierungskosten(e_tmp, "gehoben")
         r_tmp = berechne(e_tmp)
@@ -340,6 +343,10 @@ with st.sidebar:
     with st.expander("3 · Finanzierung"):
         zahl("Eigenkapital für den Kauf (€)", "eigenkapital", step=1000, fmt="%.0f", minimum=0.0,
              hilfe="Das Darlehen ergibt sich automatisch: Kaufpreis + Nebenkosten (+ ggf. Renovierung) − Eigenkapital.")
+        zahl("Liquiditätsreserve (€)", "liquiditaetsreserve", step=1000, fmt="%.0f", minimum=0.0,
+             hilfe="Puffer, den Sie zusätzlich bereithalten. Er liegt verzinst auf dem Ausgleichskonto und deckt "
+                   "Fehlbeträge und ggf. die Renovierung. Ist er aufgebraucht, greift die gewählte Deckung "
+                   "(Dispo oder Nachfinanzierung). Zählt zum eingesetzten Eigenkapital.")
         zahl("Sollzins (% p. a.)", "sollzins", step=0.05, prozent=True,
              hilfe="Jährlicher Sollzins; übliche Spanne 3–5 %.")
         zahl("Anfängliche Tilgung (% p. a.)", "tilgung", step=0.5, prozent=True,
@@ -373,6 +380,10 @@ with st.sidebar:
             ("Monatsrate (Zins + Tilgung)", eur(r_tmp.darlehen * (e_tmp.sollzins + e_tmp.tilgung) / 12)),
             ("davon Tilgung im 1. Jahr", eur(r_tmp.darlehen * e_tmp.tilgung / 12) + "/Monat"),
             ("Eigenkapital gesamt", eur(r_tmp.eigenkapital_eingesetzt)),
+            ("Reserve reicht", "–" if e_tmp.liquiditaetsreserve <= 0 and e_tmp.renovierung_finanzierung != "reserve"
+             else ("über die ganze Haltedauer" if r_tmp.reserve_reicht_bis is None
+                   else ("nicht für Jahr 1" if r_tmp.reserve_reicht_bis == 0
+                         else f"bis Jahr {r_tmp.reserve_reicht_bis}"))),
         ])
 
     with st.expander("4 · Steuer und Haltedauer"):
@@ -449,6 +460,13 @@ if res.renovierung["gebaeude"] > 0:
 if e.steuern and e.haltedauer < 10:
     hinweise.append(("warning", f"Verkauf vor Ablauf von 10 Jahren: Veräußerungsgewinn wird versteuert "
                                 f"({eur(res.veraeusserungsteuer)}, § 23 EStG)."))
+if e.liquiditaetsreserve > 0:
+    if res.reserve_reicht_bis is None:
+        hinweise.append(("info", f"Die Liquiditätsreserve von {eur(e.liquiditaetsreserve)} reicht über die ganze "
+                                 "Haltedauer – kein Dispo oder Nachkredit nötig."))
+    else:
+        hinweise.append(("warning", f"Die Liquiditätsreserve reicht bis Jahr {res.reserve_reicht_bis}. Danach werden "
+                                    "Fehlbeträge über die gewählte Deckung finanziert."))
 if res.jahre_mit_zuzahlung:
     hinweise.append(("info", f"In {res.jahre_mit_zuzahlung} von {e.haltedauer} Jahren reicht die Miete nicht für "
                              "Kosten, Zins und Tilgung. Das ist bei Tilgung üblich und heißt nicht „unrentabel“."))
@@ -734,5 +752,5 @@ with tabs[6]:
 
     st.download_button("PDF-Bericht herunterladen", pdf_bericht(), file_name="bewertung.pdf", mime="application/pdf")
 
-st.caption("Bewertungsmodell nach Kapitel 6 der Bachelorarbeit · Rechenkern geprüft mit 38 automatischen Tests "
+st.caption("Bewertungsmodell nach Kapitel 6 der Bachelorarbeit · Rechenkern geprüft mit 42 automatischen Tests "
            "(Kontrollwert Beispielobjekt: 136.740 € nach Steuern).")

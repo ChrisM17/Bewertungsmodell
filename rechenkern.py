@@ -54,7 +54,8 @@ class Eingaben:
     renovierung_sonstiges: float = 0.0
     sonderumlage: float = 0.0
     mehrmiete_monat: float = 0.0
-    renovierung_finanzierung: str = "eigenkapital"   # oder "darlehen"
+    renovierung_finanzierung: str = "eigenkapital"   # "eigenkapital", "darlehen" oder "reserve"
+    liquiditaetsreserve: float = 0.0                  # Puffer auf dem Ausgleichskonto zu Beginn
     # Finanzierung
     eigenkapital: float = 90_000
     sollzins: float = 0.038
@@ -155,6 +156,7 @@ class Ergebnis:
     zins_alternative: float
     vofi_rendite: Optional[float]
     jahre_mit_zuzahlung: int
+    reserve_reicht_bis: Optional[int] = None   # letztes Jahr mit Guthaben; None = über die ganze Haltedauer
 
     @property
     def vorteil(self) -> float:
@@ -168,7 +170,9 @@ def berechne(e: Eingaben) -> Ergebnis:
 
     reno = renovierungskosten(e)
     ueber_darlehen = e.renovierung_finanzierung == "darlehen"
-    ek_eingesetzt = e.eigenkapital + (0 if ueber_darlehen else reno["gesamt"])
+    aus_reserve = e.renovierung_finanzierung == "reserve"
+    ek_eingesetzt = (e.eigenkapital + e.liquiditaetsreserve
+                     + (0 if (ueber_darlehen or aus_reserve) else reno["gesamt"]))
     darlehen = max(0.0, i0 + (reno["gesamt"] if ueber_darlehen else 0) - e.eigenkapital)
 
     # Steuer: 15-%-Grenze (§ 6 Abs. 1 Nr. 1a EStG), netto ohne USt
@@ -185,7 +189,8 @@ def berechne(e: Eingaben) -> Ergebnis:
 
     rest = darlehen
     annuitaet = darlehen * (e.sollzins + e.tilgung)
-    konto = 0.0
+    konto = e.liquiditaetsreserve - (reno["gesamt"] if aus_reserve else 0.0)
+    reserve_reicht_bis = None if konto >= 0 else 0
     jahre, zuzahlung = [], 0
     for t in range(1, T + 1):
         zins = e.sollzins if t <= e.zinsbindung else anschluss
@@ -211,6 +216,8 @@ def berechne(e: Eingaben) -> Ergebnis:
         if cf_nach_tilgung < 0:
             zuzahlung += 1
         konto = konto + z_konto + cf_nach_steuer
+        if reserve_reicht_bis is None and konto < 0:
+            reserve_reicht_bis = t - 1
         wert_t = e.kaufpreis * (1 + e.wertentwicklung) ** t
         jahre.append({
             "jahr": t, "miete": miete, "eigentuemerkosten": bk["eigentuemer"],
@@ -239,7 +246,7 @@ def berechne(e: Eingaben) -> Ergebnis:
     r = (ev / ek_eingesetzt) ** (1 / T) - 1 if ek_eingesetzt > 0 and ev > 0 else None
 
     return Ergebnis(jahre, i0, darlehen, ek_eingesetzt, reno, anschaffungsnah, afa, vt,
-                    st_veraeuss, ev, ev_alt, z_alt, r, zuzahlung)
+                    st_veraeuss, ev, ev_alt, z_alt, r, zuzahlung, reserve_reicht_bis)
 
 
 # ---------------------------------------------------------------------------
@@ -268,7 +275,9 @@ def kapitalwert(zahlungen: list, zins: float) -> float:
 
 def zahlungsreihe_eigenkapital(e: Eingaben) -> list:
     """Eigenkapital-Zahlungsreihe ohne Ausgleichskonto (klassische IRR-Sicht)."""
-    e0 = replace(e, ausgleich="ersparnis", habenzins=0.0)
+    e0 = replace(e, ausgleich="ersparnis", habenzins=0.0, liquiditaetsreserve=0.0,
+                 renovierung_finanzierung=("eigenkapital" if e.renovierung_finanzierung == "reserve"
+                                           else e.renovierung_finanzierung))
     res = berechne(e0)
     z = [-res.eigenkapital_eingesetzt] + [j["cf_nach_steuer"] for j in res.jahre]
     z[-1] += res.verkaufswert * (1 - e.verkaufskosten) - res.jahre[-1]["restschuld"] - res.veraeusserungsteuer
