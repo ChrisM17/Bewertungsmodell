@@ -87,6 +87,14 @@ if "v" not in S:
          "Baujahr": pd.Series(dtype=float), "Zimmer": pd.Series(dtype=float),
          "Zustand": pd.Series(dtype=float), "Energie": pd.Series(dtype=float)})
 
+# Nach einem Update des Tools fehlen in einer offenen Sitzung neue Eingabefelder: mit Standardwerten ergänzen,
+# unbekannte alte Felder entfernen.
+_std = standardwerte()
+for _k, _wert in _std.items():
+    S.v.setdefault(_k, _wert)
+for _k in [k for k in S.v if k not in _std]:
+    del S.v[_k]
+
 
 def widgets_zuruecksetzen():
     for k in list(S.keys()):
