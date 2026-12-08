@@ -222,7 +222,9 @@ if not S.get("gestartet"):
 [data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="stExpandSidebarButton"]{display:none}
 .stButton button[kind="primary"]{color:#FFFFFF!important;background:#0B5E5A;border-color:#0B5E5A;font-size:1.05rem;font-weight:600;min-height:52px}
 .stButton button[kind="primary"]:hover{background:#084A47!important;color:#FFFFFF!important}
-.start-karte{background:#F3F8F7;border:1px solid #DCEBE7;border-radius:14px;padding:18px 20px;height:100%}
+.start-raster{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch}
+@media (max-width:700px){.start-raster{grid-template-columns:1fr}}
+.start-karte{background:#F3F8F7;border:1px solid #DCEBE7;border-radius:14px;padding:18px 20px}
 .start-karte .nr{display:inline-flex;width:30px;height:30px;border-radius:50%;background:#0B5E5A;color:#fff;
  align-items:center;justify-content:center;font-weight:700;margin-bottom:8px}
 .start-karte h4{margin:0 0 6px 0;color:#123B37;padding:0}
@@ -244,9 +246,9 @@ if not S.get("gestartet"):
         ("3", "Risiken prüfen", "Welche Annahme entscheidet? Ab wann lohnt sich der Kauf? Ist der Preis "
                                 "marktgerecht? Alles in eigenen Reitern."),
     ]
-    for spalte, (nr, titel, text) in zip(st.columns(3), karten):
-        spalte.markdown(f"<div class='start-karte'><span class='nr'>{nr}</span><h4>{titel}</h4><p>{text}</p></div>",
-                        unsafe_allow_html=True)
+    st.markdown("<div class='start-raster'>" + "".join(
+        f"<div class='start-karte'><span class='nr'>{nr}</span><h4>{titel}</h4><p>{text}</p></div>"
+        for nr, titel, text in karten) + "</div>", unsafe_allow_html=True)
     st.stop()
 
 kopf_l, kopf_r = st.columns([1, 3])
