@@ -13,6 +13,18 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+import importlib
+import os
+
+import rechenkern
+
+# Streamlit Cloud lädt nach einem Update app.py neu, behält aber ein bereits importiertes rechenkern im Speicher.
+# Daher neu laden, sobald sich die Datei geändert hat.
+_stand = os.path.getmtime(rechenkern.__file__)
+if getattr(rechenkern, "_geladen_stand", None) != _stand:
+    rechenkern = importlib.reload(rechenkern)
+    rechenkern._geladen_stand = _stand
+
 from rechenkern import (RENOVIERUNG_RICHTWERTE, NIVEAU, Eingaben, ampel, berechne, etf_vergleich,
                         kritische_etf_rendite, co2_kosten_auto, ENERGIEKLASSEN, BROWN_KLASSEN,
                         bewirtschaftungskosten, irr, kapitalwert, kritischer_wert,
