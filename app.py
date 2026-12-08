@@ -209,16 +209,10 @@ if not S.get("gestartet"):
 .start-karte p{margin:0;color:#3E5C58;font-size:0.95rem}
 </style>""", unsafe_allow_html=True)
     _, mitte, _ = st.columns([1, 2, 1])
-    if mitte.button("Jetzt Immobilie bewerten", type="primary", width="stretch"):
+    if mitte.button("Jetzt deine Immobilie bewerten", type="primary", width="stretch"):
         S.gestartet = True
         S.meldung = ("Tragen Sie in der Seitenleiste die Werte Ihrer Wohnung ein (auf dem Handy über » oben links). "
                      "Vorbelegt ist eine Beispielwohnung.")
-        st.rerun()
-    if mitte.button("Erst ein Beispiel ansehen", width="stretch",
-                    help="Startet mit der Beispielwohnung (300.000 €, 75 m²)."):
-        lade_werte(standardwerte())
-        S.gestartet = True
-        S.meldung = "Beispielobjekt geladen. Ändern Sie links die Werte, um Ihre eigene Wohnung zu bewerten."
         st.rerun()
     mitte.caption("Die Bewertung ersetzt keine Anlage- oder Steuerberatung. Ihre Eingaben werden nicht gespeichert.")
     st.write("")
