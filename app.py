@@ -727,8 +727,26 @@ with tabs[5]:
                                             "Stufe 2: Eigene Vergleichsangebote"], horizontal=True)
     vf = None
     if stufe.startswith("Stufe 1"):
-        vf = st.number_input("Vergleichsfaktor (€/m²)", value=3900.0, step=50.0,
-                             help="Aus dem Grundstücksmarktbericht des Gutachterausschusses (§ 20 ImmoWertV).")
+        from referenzwerte import REFERENZWERTE
+        optionen = ["Eigener Wert"] + [f"{land} – {stadt}" + (f": {wert:,} €/m² ({jahr})".replace(",", ".")
+                                                            if wert else ": kein Wert hinterlegt")
+                                       for land, stadt, wert, jahr, _ in REFERENZWERTE]
+        wahl = st.selectbox("Referenzwert (Durchschnittspreis Bestandswohnungen)", optionen, key="w_referenz",
+                            help="Durchschnittliche Kaufpreise im Wiederverkauf je größter Stadt eines Bundeslandes. "
+                                 "Ohne hinterlegten Wert bitte „Eigener Wert“ wählen und den Wert aus dem "
+                                 "Grundstücksmarktbericht eintragen.")
+        ref = REFERENZWERTE[optionen.index(wahl) - 1] if wahl != "Eigener Wert" else None
+        if ref and ref[2]:
+            vf = float(ref[2])
+            st.caption(f"Quelle: {ref[4]}. Durchschnittswert für die ganze Stadt bzw. den Bereich – kein "
+                       "Vergleichsfaktor nach § 20 ImmoWertV; Baujahr, Mikrolage und Ausstattung sind nicht "
+                       "berücksichtigt.")
+        else:
+            if ref:
+                st.info(f"Für {ref[1]} ist noch kein geprüfter Wert hinterlegt. Quelle: {ref[4]}.")
+            vf = st.number_input("Vergleichsfaktor (€/m²)", value=3900.0, step=50.0, key="w_vf",
+                                 help="Aus dem Grundstücksmarktbericht des Gutachterausschusses (§ 20 ImmoWertV) "
+                                      "oder ein Durchschnittspreis für vergleichbare Bestandswohnungen.")
     else:
         st.write("Vergleichsangebote eintragen oder als CSV hochladen (Spalten: Preis, Wohnfläche, Baujahr, "
                  "Zimmer, Zustand 1–3, Energie in kWh/m²a).")
